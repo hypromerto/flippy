@@ -190,7 +190,7 @@ check(shown("Herb  [MOUSEWHEELUP]"), "the deal is drawn, tagged with the key tha
 check(shown("Flippy deal  +8s 61c") and shown("press MOUSEWHEELUP to buy"), "a deal over the alert's 5s is announced across the screen")
 check(shown("3s 00c") and shown("5s 00c") and shown("+8s 61c") and shown("57%"), "with price, careful resale price, profit and margin")
 check(shown("round done") and shown("Stop"), "the header says the round is done and the scan runs")
-check(shown("Last round") and shown("1 cheap listing checked, 1 deal"), "the Deals tab says what the last round found")
+check(shown("Last round") and shown("1 checked, 1 deal"), "the Deals tab says what the last round found")
 C_AuctionHouse.SendBrowseQuery({ searchString = "linen" })   -- you search in the game's Buy tab
 draw()
 check(shown("paused for your search"), "the sweep steps aside while you search")
@@ -208,7 +208,7 @@ fire("COMMODITY_PRICE_UPDATED", 300, 1500)
 fire("COMMODITY_PURCHASE_SUCCEEDED")
 ah.levels = { level(500, 40) }
 cycle(500)
-check(shown("nothing was listed under the price Flippy pays at most") and shown("A sound plays when a deal appears."), "the deals tab is empty again, and says why")
+check(shown("nothing new under the most Flippy pays"), "the deals tab is empty again, and says why")
 tab("Sell")
 check(shown("5 bought units are not in your bags: Herb x5."), "the sell tab says the goods are in the mail")
 Flippy_PostTop()

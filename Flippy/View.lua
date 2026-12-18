@@ -550,21 +550,19 @@ end
 -- what the last whole round found, for the Deals tab's line: how many cheap listings were checked and why those
 -- that were no deal were not (the three commonest reasons)
 View.reasons = {
-  fell = "the whole price had fallen", thin = "no room under the next listing", empty = "already gone",
-  small = "profit under your smallest", enough = "you hold a day's share", alone = "nothing listed above to compare yet",
-  timeout = "no answer from the game", other = "not worth disenchanting", nogap = "no gap to sweep",
+  fell = "price fell", thin = "no room to resell", empty = "already gone", small = "profit too small",
+  enough = "you hold enough", alone = "nothing above to compare", timeout = "no answer", other = "not worth disenchanting",
+  nogap = "no gap to sweep",
 }
 function View.roundSummary(engine)
   local r = engine.lastRound
   if not r then
-    return "First round: Flippy reads every listing on the auction house, then checks the cheap ones closely."
+    return "First round: Flippy reads every listing, then checks the cheap ones."
   end
-  local secs = string.format(" (%d s%s)", math.floor((r.seconds or 0) + 0.5), r.cut and ", cut short" or "")
-  local same = (r.same or 0) > 0 and string.format("%d cheap %s unchanged since an earlier check", r.same,
-    r.same == 1 and "listing" or "listings") or nil
+  local head = string.format("Last round (%d s%s)", math.floor((r.seconds or 0) + 0.5), r.cut and ", cut short" or "")
+  local same = (r.same or 0) > 0 and string.format(", %d unchanged since an earlier check", r.same) or ""
   if r.candidates == 0 then
-    return "Last round" .. secs .. ": " .. (same and ("nothing new under the price Flippy pays at most; " .. same .. ".")
-      or "nothing was listed under the price Flippy pays at most.")
+    return head .. ": nothing new under the most Flippy pays" .. same .. "."
   end
   local deals = (r.v.deal or 0) + (r.v.poor or 0)
   local why = {}
@@ -572,9 +570,8 @@ function View.roundSummary(engine)
   table.sort(why, function(a, b) if a[1] ~= b[1] then return a[1] > b[1] end return a[2] < b[2] end)
   local parts = {}
   for i = 1, math.min(3, #why) do parts[#parts + 1] = why[i][1] .. " " .. why[i][2] end
-  local head = string.format("Last round%s: %d cheap %s checked, %d %s", secs, r.checked, r.checked == 1 and "listing" or "listings",
-    deals, deals == 1 and "deal" or "deals")
-  return head .. (same and (" (" .. same .. ")") or "") .. (#parts > 0 and (". Not deals: " .. table.concat(parts, ", ") .. ".") or ".")
+  return string.format("%s: %d checked, %d %s%s.", head, r.checked, deals, deals == 1 and "deal" or "deals", same) ..
+    (#parts > 0 and (" Not deals: " .. table.concat(parts, ", ") .. ".") or "")
 end
 
 -- settings shown in the panel: { key, label, text(value), step(value, direction) -> new value }

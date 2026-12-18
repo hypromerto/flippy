@@ -799,9 +799,9 @@ local function refresh()
   elseif tab == "deals" and pricesProblem() then
     banner = pricesProblem()
   elseif tab == "deals" and #deals == 0 then
-    banner = engine.running and (View.roundSummary(engine) .. " A sound plays when a deal appears.") or "Press Start to scan."
+    banner = engine.running and View.roundSummary(engine) or "Press Start to scan."
   elseif tab == "deals" and poorN == 0 then
-    banner = View.roundSummary(engine) .. " Fastest-growing first."
+    banner = View.roundSummary(engine)
   elseif tab == "deals" and poorN > 0 then
     banner = string.format("%d of these need more gold than you may spend on one deal (%s on paper). /fp share sets that part.",
       poorN, coins(poorG))
