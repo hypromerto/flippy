@@ -1,7 +1,7 @@
 -- Runs Flippy's own Engine.lua, View.lua and UI.lua against stand-in frames that record what the window asks for
 -- (sizes, anchors, colours, texts), drives a made-up auction house through a few rounds, and keeps the window's state
 -- at chosen moments as JSON (SNAPSHOTS). render.cjs lays those out in a browser and photographs them.
--- Globals from render.cjs: ENGINE_SRC, VIEW_SRC, UI_SRC, DATA_SRC, VENDOR_SRC. Prices are the bundled table's;
+-- Globals from render.cjs: ENGINE_SRC, LEAGUE_SRC, VIEW_SRC, LEAGUEUI_SRC, UI_SRC, DATA_SRC, VENDOR_SRC. Prices are the bundled table's;
 -- the listings are made up.
 
 -- ---------------------------------------------------------------- stand-in frames that remember everything
@@ -112,7 +112,7 @@ local clock = 1000
 local money = 482 * 10000 + 6500
 GetTime = function() return clock end
 time = function() return 1766040000 + math.floor(clock) end
-date = function(fmt, t) return os.date("!" .. (fmt or "%c"):gsub("^!", ""), math.floor(t or time())) end
+date = function(fmt, t) return os.date(((fmt or "%c"):gsub("^!", "")), math.floor(t or time())) end
 GetMoney = function() return money end
 UnitName = function() return "Aslan" end
 GetRealmName = function() return "Normal" end
@@ -125,7 +125,7 @@ print = function() end
 PlaySound = function() end
 SOUNDKIT = {}
 FlashClientIcon = function() end
-C_AddOns = { LoadAddOn = function() return false, "MISSING" end, GetAddOnMetadata = function() return "1.3.0" end }
+C_AddOns = { LoadAddOn = function() return false, "MISSING" end, GetAddOnMetadata = function() return "1.4.0" end }
 Enum = { AuctionHouseSortOrder = { Price = 0, Name = 1, Buyout = 2 }, AuctionHouseFilter = { CommonQuality = 1 },
          BagIndex = { Backpack = 0, ReagentBag = 5 } }
 local bagsAt = { [0] = {}, [5] = {} }
@@ -141,6 +141,19 @@ C_Item = {
   GetItemNameByID = function(id) local d = FlippyData.items[id] return d and d[5] end,
 }
 GetInboxNumItems = function() return 0, 0 end
+-- Flippy League: the server's clock (set by the league scenes below), a guild, addon messages kept for the scene to
+-- hand to the other players' copies, private channels
+local serverAt = 1797206400                                  -- week 0's lock; moved by the league scenes
+GetServerTime = function() return serverAt + math.floor(clock) end
+GetNormalizedRealmName = function() return "Normal" end
+IsInGuild = function() return true end
+GetGuildInfo = function() return "Silver Ledger", "Member", 3 end
+local outbox = {}
+C_ChatInfo = { RegisterAddonMessagePrefix = function() return true end,
+               SendAddonMessage = function(_, text, kind, target) outbox[#outbox + 1] = { from = "Aslan-Normal", text = text, to = kind == "WHISPER" and target or nil } end }
+local channels = {}
+JoinPermanentChannel = function(name) channels[name] = 7 end
+GetChannelName = function(name) return channels[name] or 0 end
 
 -- the auction house: browse pages, and each item's listings
 local ah = { pages = {}, page = 0, levels = {}, asked = nil, more = false, purchase = nil }
@@ -181,7 +194,9 @@ assert(load(DATA_SRC, "=Data.lua"))()
 assert(load(VENDOR_SRC, "=VendorData.lua"))()
 local ns = {}
 assert(load(ENGINE_SRC, "=Engine.lua"))("Flippy", ns)
+assert(load(LEAGUE_SRC, "=League.lua"))("Flippy", ns)
 assert(load(VIEW_SRC, "=View.lua"))("Flippy", ns)
+assert(load(LEAGUEUI_SRC, "=LeagueUI.lua"))("Flippy", ns)
 assert(load(UI_SRC, "=UI.lua"))("Flippy", ns)
 local loader
 for _, o in ipairs(objs) do if o.scripts.OnEvent then loader = o end end
@@ -286,3 +301,112 @@ snapshot("nodeals", "A round with no deals says why")
 click("Settings")
 frames()
 snapshot("settings", "Settings")
+
+
+-- ---------------------------------------------------------------- Flippy League: a guild of five over six weeks
+-- Aslan (this window) and four guildmates, each with their own copy of League.lua; every message any of them sends
+-- reaches the others. Prices are the bundled table's, moved a few percent each week. Shown on a Wednesday: week 6
+-- live, January's season with its two final weeks, December's champion, and the picks for week 7 half made.
+local League = ns.League
+local move = {}
+local tsmAsk = TSM_API.GetCustomPriceValue
+TSM_API.GetCustomPriceValue = function(source, item)
+  local v = tsmAsk(source, item)
+  local id = tonumber(item:match("^i:(%d+)$"))
+  if v and source == "DBMarket" then return math.floor(v * (move[id] or 1) + 0.5) end
+  return v
+end
+local goods = {}
+for id, d in pairs(FlippyData.items) do
+  if d[6] == 1 and d[7] ~= 1 and d[2] >= 2000 and d[2] <= 150000 and d[4] >= 60 and not d[5]:match("^item %d") then goods[#goods + 1] = id end
+end
+table.sort(goods, function(a, b) return FlippyData.items[a][4] > FlippyData.items[b][4] end)
+local copies, names = {}, { "Mira", "Dorn", "Kestrel", "Bram" }
+for i, n in ipairs(names) do
+  local me = n .. "-Normal"
+  copies[i] = League.new({}, {
+    now = GetServerTime, me = me,
+    send = function(_, text) outbox[#outbox + 1] = { from = me, text = text } end,
+    whisper = function(to, text) outbox[#outbox + 1] = { from = me, text = text, to = to } end,
+    price = function(id) return TSM_API.GetCustomPriceValue("DBMarket", "i:" .. id) end,
+    items = function() return FlippyData.items end,
+    info = function(id) local d = FlippyData.items[id] return d and { name = d[5], sold = d[4] } end,
+    random = function(n2) return math.random(n2) end })
+end
+local function turns(n)                                     -- everyone ticks; every message reaches everyone else
+  for _ = 1, n do
+    for _ = 1, 5 do step(0.4) end
+    for _, c in ipairs(copies) do c:tick(GetServerTime()) end
+    local batch = outbox
+    outbox = {}
+    for _, m in ipairs(batch) do
+      if m.from ~= "Aslan-Normal" and (not m.to or m.to == "Aslan-Normal") then
+        loader.scripts.OnEvent(loader, "CHAT_MSG_ADDON", League.PREFIX, m.text, "GUILD", (m.from:gsub("%-Normal$", "")))
+      end
+      for _, c in ipairs(copies) do
+        if c.env.me ~= m.from and (not m.to or m.to == c.env.me) then c:receive(m.text, m.from, GetServerTime()) end
+      end
+    end
+  end
+end
+local SHARES = { { 50, 50 }, { 40, 30, 30 }, { 40, 20, 20, 20 } }
+local function choose(lg, seed, seal)                       -- a member's picks for next week, from a seed
+  local lid = lg.store.active
+  local d = lg:draft(lid)
+  for i = #d, 1, -1 do d[i] = nil end
+  local shares = SHARES[1 + seed % 3]
+  for k, w in ipairs(shares) do
+    local id = goods[1 + (seed * 7 + k * 5) % 14]
+    if lg:addPick(lid, id) then
+      local p = lg:draft(lid)[#lg:draft(lid)]
+      p.w, p.d = w, ((seed + k) % 4 == 0) and "d" or "u"
+    end
+  end
+  lg:evenSplit(lid)
+  local dd = lg:draft(lid)
+  for k, p in ipairs(dd) do p.w = shares[k] or p.w end
+  if seal then lg:seal(lid) end
+end
+math.randomseed(7)
+serverAt = League.lockOf(1) - 3 * 86400 - math.floor(clock)   -- the Friday before week 1
+click("Close")                                               -- the settings from the last moment
+click("Stop")
+FlippyDB.ui.tab = "league"
+tab("League")
+frames()
+snapshot("league-none", "Flippy League: no league yet")
+click("Join guild league")
+for _, c in ipairs(copies) do c:joinGuild("Silver Ledger") end
+turns(20)
+local me = ns.league
+for r = 1, 7 do
+  for i, c in ipairs(copies) do choose(c, r * 11 + i * 3, r < 7 or i <= 2) end
+  if r < 7 then choose(me, r * 11 + 2, true) end
+  turns(10)
+  if r == 7 then break end
+  serverAt = League.lockOf(r) + 3600 - math.floor(clock)    -- the lock passes: picks shown, prices noted
+  turns(40)
+  for k, id in ipairs(goods) do                              -- the market moves before the next lock
+    local f = 1 + (((id * 7919 + r * 104729) % 41) - 18) / 220
+    move[id] = (move[id] or 1) * f
+  end
+end
+serverAt = League.lockOf(6) + 2 * 86400 + 3 * 3600 - math.floor(clock)   -- Wednesday of week 6
+turns(30)
+local d = me:draft(me.store.active)                         -- Aslan's picks for week 7: two so far
+for i = #d, 1, -1 do d[i] = nil end
+me:addPick(me.store.active, goods[2]) me:addPick(me.store.active, goods[9])
+me:flip(me.store.active, goods[9])
+turns(2)
+click("My picks")
+frames()
+snapshot("league-picks", "My picks for next week: shares, Rise or Fall, sealed until the lock")
+click("This week")
+frames()
+snapshot("league-week", "This week: everyone's picks, live on TSM's prices")
+click("Season")
+frames()
+snapshot("league-season", "The season: every finished week added up")
+click("Leagues")
+frames()
+snapshot("league-leagues", "Your leagues: the guild's, private ones by code")

@@ -43,7 +43,8 @@ local EVENTS = {
 }
 
 -- not auction-house events: how sales and returns are noticed while you are elsewhere
-local OTHER_EVENTS = { "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED", "CHAT_MSG_SYSTEM", "MERCHANT_SHOW", "MERCHANT_UPDATE", "MERCHANT_CLOSED" }
+local OTHER_EVENTS = { "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED", "CHAT_MSG_SYSTEM", "MERCHANT_SHOW", "MERCHANT_UPDATE", "MERCHANT_CLOSED",
+  "CHAT_MSG_ADDON" }
 
 -- the open vendor's goods: [itemID] = { p = price of one, stack, avail (-1 = unlimited), index }
 local function readMerchant()
@@ -315,6 +316,91 @@ local function useHouse(h)
   FlippyData.items, FlippyData.mats, FlippyData.house, FlippyData.made = items, mats, h.label, h.made or FlippyData.made
   houses.tsm = h.tsm
   if engine then engine:setData(items, mats, h.margin, vendor) end
+end
+
+-- ---------------------------------------------------------------- Flippy League: its link to the game
+-- League.lua talks only through these: hidden addon messages over guild chat (a guild league), over a hidden chat
+-- channel named after the code (a private league), and by whisper (invitations). Its clock runs everywhere in the game,
+-- not only at the auction house. A channel is joined only inside one of your clicks in the League tab, in case the
+-- game wants a click for it, and joined as a lasting channel so the game rejoins it at every login; it is taken out
+-- of the chat window, and its join and leave notices are hidden.
+local league
+local CHANNEL = "FlpLg"
+local function serverNow() return (GetServerTime and GetServerTime()) or time() end
+local function myRealm()
+  local r = GetNormalizedRealmName and GetNormalizedRealmName()
+  if r and r ~= "" then return r end
+  return ((GetRealmName and GetRealmName()) or ""):gsub("[%s%-]", "")
+end
+local function fullName(n)
+  if not n or n == "" or n:find("-", 1, true) then return n end
+  return n .. "-" .. myRealm()
+end
+local function addonSend(text, kind, target)
+  local api = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
+  if api then pcall(api, ns.League.PREFIX, text, kind, target) end
+end
+local function leagueChannel(lid, join)
+  local code = lid and lid:match("^p:(%w+)$")
+  if not code or not GetChannelName then return nil end
+  local name = CHANNEL .. code
+  local id = GetChannelName(name)
+  if (not id or id == 0) and join then
+    local joinIt = JoinPermanentChannel or JoinTemporaryChannel
+    if joinIt then pcall(joinIt, name) end
+    id = GetChannelName(name)
+    if id and id > 0 and ChatFrame_RemoveChannel and DEFAULT_CHAT_FRAME then pcall(ChatFrame_RemoveChannel, DEFAULT_CHAT_FRAME, name) end
+  end
+  if id and id > 0 then return id end
+end
+-- every private league's channel joined, and the channels of leagues you have left let go (from a click)
+local function leagueChannels()
+  if not league then return end
+  for lid in pairs(league.store.leagues) do leagueChannel(lid, true) end
+  if GetChannelList and LeaveChannelByName then
+    local list = { GetChannelList() }
+    for i = 2, #list, 3 do
+      local code = type(list[i]) == "string" and list[i]:match("^" .. CHANNEL .. "(%w+)$")
+      if code and not league.store.leagues["p:" .. code] then pcall(LeaveChannelByName, list[i]) end
+    end
+  end
+end
+local function leagueSend(lid, text)
+  if lid:sub(1, 2) == "g:" then
+    if IsInGuild and IsInGuild() then addonSend(text, "GUILD") end
+    return
+  end
+  local id = leagueChannel(lid, false)
+  if id then addonSend(text, "CHANNEL", id) end
+  if league and not league.store.leagues[lid] and LeaveChannelByName then   -- the goodbye of a league you left: now
+    pcall(LeaveChannelByName, CHANNEL .. lid:sub(3))                       -- its channel can go
+  end
+end
+if ChatFrame_AddMessageEventFilter then                     -- no "Joined Channel: FlpLg..." lines in your chat
+  local function quiet(_, _, _, _, _, shown, _, _, _, _, base)           -- "4. FlpLgABC234", or its base name
+    for _, n in ipairs({ shown, base }) do if type(n) == "string" and n:find(CHANNEL, 1, true) then return true end end
+    return false
+  end
+  pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_CHANNEL_NOTICE", quiet)
+end
+local function leagueEnv(who)
+  local function ask(src, id) local a = tsmAsk() return a and a(src, id) or nil end
+  local function list() return (houses.current and houses.current.items) or (FlippyData and FlippyData.items) or {} end
+  return {
+    now = serverNow, me = who, send = leagueSend,
+    whisper = function(name, text) addonSend(text, "WHISPER", name) end,
+    price = function(id) return ask("DBMarket", id) end,
+    items = list,
+    info = function(id)
+      local d = list()[id]
+      if not d then return nil end
+      local name = d[5]
+      if not name or name:match("^item %d+$") then name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or name end
+      local sold = ask("100*DBRegionSoldPerDay", id)
+      return { name = name, sold = sold and sold / 100 or 0 }
+    end,
+    random = function(n) return math.random(n) end,
+  }
 end
 
 -- TradeSkillMaster is required for prices (since 2026-12-18): without it, or while it has none, nothing is scanned
@@ -789,6 +875,22 @@ local function refresh()
   end
 
   if ui.laidOut ~= db.ui.tab then layoutColumns() end
+  -- the League tab draws its own panel (LeagueUI.lua); the table and its titles step aside
+  local isLeague = db.ui.tab == "league"
+  if ns.LeagueUI and ui.leagueBuilt then ns.LeagueUI.show(isLeague) end
+  if isLeague then
+    ui.titles:Hide()
+    for r = 1, ROWS do ui.rows[r]:Hide() end
+    if ui.show then ui.show:Hide() end
+    local t = serverNow()
+    ui.banner:SetText(paint("|cffffcf6b", ns.LeagueUI.banner(t)))
+    if ui.leagueBuilt then ns.LeagueUI.refresh(t) end
+    local left, right = View.footer(engine, ui.sessionFrom, db.count, ui.base)
+    ui.footLeft:SetText(left .. "    " .. paint(View.GREY, right))
+    ui.footRight:SetText(paint(View.GREY, "Flippy League: no gold changes hands"))
+    return
+  end
+  ui.titles:Show()
   if db.ui.tab == "watch" then ui.show:Caption(({ on = "Show: on", off = "Show: off", all = "Show: all" })[db.ui.watchShow] or "Show: on", true) end
   local tab = db.ui.tab
   local banner = tab == "sell" and View.sellBanner(engine) or nil
@@ -1124,7 +1226,11 @@ local function build()
     tab.key, tab.title = t[1], t[2]
     tab.face = fill(tab, "BACKGROUND", 0.08, 0.07, 0.05) tab.face:SetAllPoints()
     tab.text = label(tab, "GameFontNormalSmall", "CENTER") tab.text:SetPoint("CENTER")
-    tab:SetScript("OnClick", function() db.ui.tab = tab.key safeRefresh() end)
+    tab:SetScript("OnClick", function()
+      db.ui.tab = tab.key
+      if tab.key == "league" then leagueChannels() end      -- inside your click
+      safeRefresh()
+    end)
     ui.tabs[i] = tab
     x = x + step
   end
@@ -1208,6 +1314,19 @@ local function build()
     engine:tick(GetTime())
     safeRefresh()
   end)
+  if ns.LeagueUI then                                         -- the League tab's own panel
+    ns.LeagueUI.build(body, {
+      fill = fill, label = label, button = button, itemIcon = itemIcon, qualityColour = qualityColour,
+      coins = coins, paint = paint, View = View, say = say, refresh = safeRefresh,
+      league = function() return league end, db = function() return db end,
+      guild = function() return IsInGuild and IsInGuild() and GetGuildInfo and (GetGuildInfo("player")) or nil end,
+      joined = function(lid) leagueChannel(lid, true) end,
+      channels = leagueChannels,
+      offset = function() return ui.offset.league or 0 end,
+      setOffset = function(v) ui.offset.league = v end,
+    })
+    ui.leagueBuilt = true
+  end
   applyFold()
   frame:Hide()
 end
@@ -1504,6 +1623,14 @@ start = function(self)
       books = db.books, who = who, backup = function(key, copy) db.bookBackup = db.bookBackup or {} db.bookBackup[key] = copy end,
       commoditySorts = sorts("Price"), itemSorts = sorts("Buyout", "Price"), ownedSorts = {} }, db.opts)
   ns.engine = engine                                         -- for tools/render, which drives a made-up auction house
+  if ns.League then                                          -- Flippy League: one record per character
+    local me = UnitName("player") .. "-" .. myRealm()
+    db.leagues = db.leagues or {}
+    db.leagues[me] = db.leagues[me] or {}
+    league = ns.League.new(db.leagues[me], leagueEnv(me))
+    ns.league = league
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, ns.League.PREFIX) end
+  end
   if not deButton then
     local okBtn, btn = pcall(CreateFrame, "Button", "FlippyDEButton", UIParent, "SecureActionButtonTemplate")
     if okBtn and btn then
@@ -1533,6 +1660,11 @@ start = function(self)
   for _, e in ipairs(EVENTS) do self:RegisterEvent(e) end
   for _, e in ipairs(OTHER_EVENTS) do self:RegisterEvent(e) end
   if hooksecurefunc and BuyMerchantItem then hooksecurefunc("BuyMerchantItem", function(...) onBuy(...) end) end
+  if hooksecurefunc then                                      -- Shift-click on an item adds it to your league picks
+    local function onLink(link) if ns.LeagueUI then pcall(ns.LeagueUI.link, link) end end
+    if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", onLink)          -- one of the two, never both:
+    elseif ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", onLink) end  -- one may call the other
+  end
   -- a search of yours in the game's Buy tab shares the one browse list with Flippy's sweep: the sweep
   -- steps aside for a while, so neither reads or overwrites the other's results
   if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
@@ -1593,7 +1725,7 @@ start = function(self)
   end
 end
 
-loader:SetScript("OnEvent", function(self, event, a, b)
+loader:SetScript("OnEvent", function(self, event, a, b, c, d)
   if event == "PLAYER_LOGIN" then
     self:UnregisterEvent("PLAYER_LOGIN")
     if not engine and db then start(self) end
@@ -1722,6 +1854,12 @@ loader:SetScript("OnEvent", function(self, event, a, b)
     if db.ui.tabBeforeVendor then db.ui.tab, db.ui.tabBeforeVendor = db.ui.tabBeforeVendor, nil end
     if frame and not ui.atAH then frame:Hide() end
     return
+  elseif event == "CHAT_MSG_ADDON" then
+    if league and a == ns.League.PREFIX and type(b) == "string" then
+      local ok, err = pcall(league.receive, league, b, fullName(d), serverNow())
+      if not ok then note("league message failed: " .. tostring(err)) end
+    end
+    return
   elseif event == "CHAT_MSG_SYSTEM" then
     if engine and type(a) == "string" then
       local sold, expired = a:match(SOLD_CHAT), a:match(EXPIRED_CHAT)
@@ -1818,7 +1956,14 @@ local function checkDEProgress()
   end
 end
 
+local leagueSince, leagueErr = 0, false
 loader:SetScript("OnUpdate", function(_, elapsed)
+  leagueSince = leagueSince + (elapsed or 0)
+  if league and leagueSince >= 1 then
+    leagueSince = 0
+    local ok, err = pcall(league.tick, league, serverNow())
+    if not ok and not leagueErr then leagueErr = true say("the league stopped. Please copy this line to the developer: " .. tostring(err)) end
+  end
   if engine then
     settleBuys()
     pcall(checkDEProgress)
@@ -2001,6 +2146,37 @@ SlashCmdList["FLIPPY"] = function(msg)
       say("prices in use: " .. (houses.current and houses.current.label or "none") .. ". " .. housesLine())
       say("/fp prices <name> to choose by hand (e.g. /fp prices pvp), /fp prices auto to let Flippy match")
     end
+  elseif cmd == "league" then
+    local sub, rest = (value or ""):match("^(%S*)%s*(.-)$")
+    if not league then say("the league is not running: /reload, and tell the developer if it stays so") return end
+    local lid = league.store.active
+    if sub == "guild" then
+      local ok, why = league:joinGuild(IsInGuild and IsInGuild() and GetGuildInfo and (GetGuildInfo("player")) or nil)
+      say(ok and "joined your guild's league" or ("not joined: " .. tostring(why)))
+    elseif sub == "create" then
+      local made, code = league:createPrivate(rest)
+      if made then leagueChannel(made, true) say("league made; its code is " .. code) else say("not made: " .. tostring(code)) end
+    elseif sub == "join" then
+      local joined, why = league:joinCode(rest)
+      if joined then leagueChannel(joined, true) say("joined league " .. rest:upper()) else say("not joined: " .. tostring(why)) end
+    elseif sub == "invite" then                              -- a name, or your target; to the private league in use, or your first
+      local who = rest ~= "" and rest or (UnitName and UnitIsPlayer and UnitIsPlayer("target") and UnitName("target")) or ""
+      local to = lid and lid:sub(1, 2) == "p:" and lid or nil
+      for _, x in ipairs(league:leagues()) do if not to and x.kind == "private" then to = x.lid end end
+      if who == "" then say("/fp league invite <name>, or target the player first")
+      elseif not to then say("make a private league first: /fp league create <name>; a guild league is the whole guild")
+      else
+        local ok, why = league:invite(to, fullName(who))
+        say(ok and ("invitation to " .. (league.store.leagues[to].name or to) .. " sent to " .. who) or ("no invitation: " .. tostring(why)))
+      end
+    elseif sub == "leave" and lid then
+      local name = league.store.leagues[lid].name or lid
+      league:leave(lid)
+      say("you left " .. name)
+    else
+      say("/fp league guild  |  /fp league create <name>  |  /fp league join <code>  |  /fp league invite <name>  |  /fp league leave")
+    end
+    if frame then db.ui.tab = "league" frame:Show() safeRefresh() end
   elseif cmd == "forget" and tonumber(value) then
     engine.book.stock[tonumber(value)] = nil      -- you used or sold it some other way: stop offering it
     say("item " .. value .. " is out of the book")
@@ -2014,7 +2190,7 @@ SlashCmdList["FLIPPY"] = function(msg)
     say("/fp min <silver>   |   /fp share <percent>   |   /fp daily <percent>   |   /fp hours 2|8|24")
     say("/fp de [on|off]   |   /fp bid [on|off]   |   /fp bids   |   /fp gapsweep [on|off]   |   /fp syncbags [all]")
     say("/fp add <item> <qty> <silver each>   |   /fp book   |   /fp forget <item id>   |   /fp watch on|off <item>   |   /fp reset")
-    say("/fp alert  preview the big-deal banner and sound   |   /fp prices  which house's prices are used")
+    say("/fp alert  preview the big-deal banner and sound   |   /fp prices  which house's prices are used   |   /fp league")
     say("Bind keys or scroll wheel under Key Bindings > AddOns > Flippy. Every buy, post, cancel, or disenchant requires your own press.")
   end
 end

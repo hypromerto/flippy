@@ -11,7 +11,7 @@ local KNOWN = {}
 for name in ([[SetSize SetWidth SetHeight SetPoint ClearAllPoints SetAllPoints EnableMouse SetMovable RegisterForDrag
   StartMoving StopMovingOrSizing SetFrameStrata SetClampedToScreen SetColorTexture SetTexture SetTextColor SetJustifyH
   SetWordWrap SetAlpha SetScale EnableMouseWheel RegisterEvent SetOwner SetItemByID AddLine
-  SetMultiLine SetAutoFocus SetFontObject SetFocus HighlightText GetStringWidth RegisterForClicks SetAttribute]]):gmatch("%S+") do KNOWN[name] = true end
+  SetMultiLine SetAutoFocus SetFontObject SetFocus HighlightText GetStringWidth RegisterForClicks SetAttribute SetJustifyV]]):gmatch("%S+") do KNOWN[name] = true end
 local frames, printed, clock = {}, {}, 100
 local function obj(parent)
   local o = { scripts = {}, shown = true, parent = parent }
@@ -22,6 +22,10 @@ local function obj(parent)
     if k == "IsShown" then return function(self) return self.shown end end
     if k == "Show" then return function(self) self.shown = true end end
     if k == "Hide" then return function(self) self.shown = false end end
+    if k == "GetText" then return function(self) return rawget(self, "label") or "" end end
+    if k == "SetFocus" then return function(self) self.focus = true end end
+    if k == "ClearFocus" then return function(self) self.focus = false end end
+    if k == "HasFocus" then return function(self) return self.focus == true end end
     if k == "GetPoint" then return function() return "TOPLEFT", nil, "TOPLEFT", 40, -120 end end
     if k == "CreateTexture" or k == "CreateFontString" then return function(self) return obj(self) end end
     if KNOWN[k] then return function() end end
@@ -37,6 +41,34 @@ print = function(s) printed[#printed + 1] = tostring(s) end
 GetTime = function() return clock end
 time = function() return 1700000000 + clock end
 date = function(fmt, t) return os.date("!%H:%M:%S", math.floor(t or (1700000000 + clock))) end
+-- the server's clock (Flippy League's weeks lock on Mondays 00:00 UTC; week 0 locked on 2026-12-14), the addon
+-- messages the window sends, a guild and the hidden channels of private leagues
+local WEEK = 7 * 86400
+local serverBase = 1797206400 + 2 * 86400 + 3600              -- Wednesday of week 0
+GetServerTime = function() return serverBase + clock end
+local addonSent, addonPrefix, channels, leftChannels = {}, nil, {}, {}
+C_ChatInfo = {
+  RegisterAddonMessagePrefix = function(p) addonPrefix = p return true end,
+  SendAddonMessage = function(prefix, text, kind, target)
+    assert(prefix == addonPrefix and #text <= 255, "an addon message the game would refuse")
+    addonSent[#addonSent + 1] = { text = text, kind = kind, target = target }
+    return true
+  end,
+}
+IsInGuild = function() return true end
+GetGuildInfo = function() return "Gold Lords", "Member", 5 end
+GetNormalizedRealmName = function() return "Normal" end
+JoinPermanentChannel = function(name) channels[name] = channels[name] or 5 + #leftChannels end
+GetChannelList = function()
+  local out = {}
+  for name, id in pairs(channels) do out[#out + 1] = id out[#out + 1] = name out[#out + 1] = false end
+  return table.unpack(out)
+end
+GetChannelName = function(name) return channels[name] or 0 end
+LeaveChannelByName = function(name) channels[name] = nil leftChannels[#leftChannels + 1] = name end
+ChatFrame_RemoveChannel = function() end
+DEFAULT_CHAT_FRAME = {}
+ChatEdit_InsertLink = function() return false end          -- no chat box open: the game inserts the link nowhere
 local money = 100000
 GetMoney = function() return money end
 UnitName = function() return "Tester" end
@@ -103,7 +135,9 @@ end
 
 local ns = {}
 assert(load(ENGINE_SRC, "=Engine.lua"))("Flippy", ns)
+assert(load(LEAGUE_SRC, "=League.lua"))("Flippy", ns)
 assert(load(VIEW_SRC, "=View.lua"))("Flippy", ns)
+assert(load(LEAGUEUI_SRC, "=LeagueUI.lua"))("Flippy", ns)
 assert(load(UI_SRC, "=UI.lua"))("Flippy", ns)
 local View = ns.View
 local loader
@@ -299,7 +333,7 @@ check(FlippyDB.pick[100] == nil, "and on puts it back")
 click("Show: all")
 check(shown("Show: on"), "the filter goes round")
 SlashCmdList["FLIPPY"]("copy")
-for _, f in ipairs(frames) do if f.scripts.OnEscapePressed then check(rawget(f, "label"):find("ledger: ", 1, true), "the Copy box has the ledger line") end end
+for _, f in ipairs(frames) do if f.scripts.OnEscapePressed and not rawget(f, "hint") then check(rawget(f, "label"):find("ledger: ", 1, true), "the Copy box has the ledger line") end end
 check(click("Settings") and shown("Listings duration") and shown("24 hours"), "the settings panel opens")
 for _ = 1, 12 do click("+") end                             -- the first stepper: smallest profit shown
 check(FlippyDB.opts.minProfit == 1300, "a setting changed in the panel is kept: " .. tostring(FlippyDB.opts.minProfit))
@@ -309,7 +343,7 @@ check(FlippyDB.ui.at and FlippyDB.ui.at[1] == "TOPLEFT", "where you drag the win
 SlashCmdList["FLIPPY"]("copy")
 check(not click("Copy"), "no Copy button in the header: /fp copy opens the box, for bug reports")
 local box
-for _, f in ipairs(frames) do if f.scripts.OnEscapePressed then box = f end end
+for _, f in ipairs(frames) do if f.scripts.OnEscapePressed and not rawget(f, "hint") then box = f end end
 local text = box and rawget(box, "label") or ""
 check(text:find("sweeps of the house", 1, true) or text:find("deals seen", 1, true), "the box holds the stats")
 check(text:find("cancelled 5x Herb", 1, true), "and the latest events")
@@ -332,7 +366,7 @@ check(FlippyDB.stallTrace and table.concat(FlippyDB.stallTrace, "\n"):find("Flip
   "including the request that got no answer")
 SlashCmdList["FLIPPY"]("copy")
 local box2
-for _, f in ipairs(frames) do if f.scripts.OnEscapePressed then box2 = f end end
+for _, f in ipairs(frames) do if f.scripts.OnEscapePressed and not rawget(f, "hint") then box2 = f end end
 local text2 = rawget(box2, "label") or ""
 check(text2:find("messages just before the last stall:", 1, true), "the Copy box shows it")
 check(text2:find("(the sweep's paging:", 1, true), "a sweep's paging is one line, not hundreds")
@@ -481,4 +515,195 @@ check(table.concat(printed, "\n"):find("needs TradeSkillMaster's prices", 1, tru
 tab("Deals") draw()
 check(shown("install TSM and its desktop app"), "the Deals tab says what to do")
 TSM_API = saved
+
+-- Flippy League, in the same window: the League tab, a guild league, picks found by name and by Shift-click,
+-- sealed; a guildmate (Mira) whose own copy of League.lua runs beside this one, everything she sends arriving as
+-- the game's addon-message event and everything this window sends reaching her; the week's table live, then final,
+-- then the season; a private league made, an invitation each way, and leaving
+do
+  local League = ns.League
+  local L = ns.league
+  check(L ~= nil and addonPrefix == League.PREFIX, "the league runs from login, its message prefix registered")
+  local house = FlippyHouses["eu-normal-alliance"].items
+  local goods = { [2771] = "Tin Ore", [2589] = "Linen Cloth", [2592] = "Wool Cloth", [2318] = "Light Leather" }
+  for id, name in pairs(goods) do
+    house[id] = { 400, 1000, 60, 50, name, 1 }
+    tsmFigures[id] = { DBMarket = 1000, ["1000*DBRegionSaleRate"] = 500, ["100*DBRegionSoldPerDay"] = 5000 }
+  end
+  local function price(id, v) tsmFigures[id].DBMarket = v end
+  local miraOut = {}
+  local mira = League.new({}, { now = GetServerTime, me = "Mira-Normal",
+    send = function(lid, text) miraOut[#miraOut + 1] = { text = text } end,
+    whisper = function(name, text) miraOut[#miraOut + 1] = { text = text, to = name } end,
+    price = function(id) local f = tsmFigures[id] return f and f.DBMarket end,
+    items = function() return house end,
+    info = function(id)
+      local d, f = house[id], tsmFigures[id]
+      return d and { name = d[5], sold = f and f["100*DBRegionSoldPerDay"] / 100 or 0 } or nil
+    end,
+    random = function(n) return math.random(n) end })
+  local heard = 0
+  local function exchange(n)                                -- n turns of both copies ticking and hearing each other
+    for _ = 1, n or 1 do
+      clock = clock + 2
+      draw()
+      mira:tick(GetServerTime())
+      for i = heard + 1, #addonSent do
+        local m = addonSent[i]
+        if m.kind ~= "WHISPER" or m.target == "Mira-Normal" then mira:receive(m.text, "Tester-Normal", GetServerTime()) end
+        if m.kind == "GUILD" then                           -- the game hands your own guild messages back to you
+          loader.scripts.OnEvent(loader, "CHAT_MSG_ADDON", League.PREFIX, m.text, "GUILD", "Tester-Normal")
+        end
+      end
+      heard = #addonSent
+      local batch = miraOut
+      miraOut = {}
+      for _, m in ipairs(batch) do
+        if not m.to or m.to == "Tester-Normal" then
+          loader.scripts.OnEvent(loader, "CHAT_MSG_ADDON", League.PREFIX, m.text, m.to and "WHISPER" or "GUILD", "Mira")
+        end
+      end
+    end
+    draw()
+  end
+  local function hinted(text)
+    for _, f in ipairs(frames) do local h = rawget(f, "hint") if h and rawget(h, "label") == text then return f end end
+  end
+  local function clickOn(id, caption)                       -- the button with this caption on the row of this item
+    for _, f in ipairs(frames) do
+      if rawget(f, "itemID") == id and rawget(f, "caption") == caption and f.scripts.OnClick and visible(f) then
+        f.scripts.OnClick(f) draw() return true
+      end
+    end
+    return false
+  end
+  local function clickNth(caption, n)
+    for _, f in ipairs(frames) do
+      if rawget(f, "caption") == caption and f.scripts.OnClick and visible(f) then
+        n = n - 1
+        if n == 0 then f.scripts.OnClick(f) draw() return true end
+      end
+    end
+    return false
+  end
+  local function typeIn(box, text) box:SetText(text) box.scripts.OnTextChanged(box, true) draw() end
+  local function said(text) return table.concat(printed, "\n"):find(text, 1, true) ~= nil end
+
+  fire("AUCTION_HOUSE_SHOW")
+  tab("League")
+  check(shown("You are in no league yet") and shown("Join guild league"), "the League tab: no league yet, and the ways in")
+  check(not shown("Item") or not visible(rawget(ns, "x") or {}), "the deal table steps aside")
+  check(click("Join guild league") and shown("Gold Lords") and said("joined your guild's league"), "one click joins the guild's league")
+  mira:joinGuild("Gold Lords")
+  exchange(3)
+  click("My picks")
+  check(shown("Your picks for week 1.") and shown("0 of 2 members have sealed"), "My picks: next week's, and who has sealed")
+  local search = hinted("Type an item's name, or Shift-click an item")
+  check(search and shown("Type an item's name, or Shift-click an item"), "an item search with a hint")
+  typeIn(search, "tin")
+  check(shown("Tin Ore") and shown("10s 00c"), "typing finds an item, with TSM's price")
+  search.scripts.OnEnterPressed(search) draw()
+  check(shown("Tin Ore") and search:GetText() == "", "Enter adds the first, and the box empties")
+  search:SetFocus()
+  ChatEdit_InsertLink("|cffffffff|Hitem:2589::::::::1:::::|h[Linen Cloth]|h|r") draw()
+  check(shown("Linen Cloth"), "a Shift-click while the search is in use adds the item")
+  search:ClearFocus()
+  ChatEdit_InsertLink("|cffffffff|Hitem:2592::::::::1:::::|h[Wool Cloth]|h|r") draw()
+  check(not shown("Wool Cloth"), "and not when it is not in use")
+  typeIn(search, "her")
+  check(shown("Herb") and not shown("Slow Herb"), "an item that sells too little a day is not offered")    -- 6 a day by TSM
+  typeIn(search, "wool")
+  search.scripts.OnEnterPressed(search) draw()
+  check(shown("Wool Cloth") and shown("shares add up to 110%"), "three picks: 50 + 50 + 10 is not 100, and it says so")
+  check(click("Even shares") and shown("Ready to seal: 100%"), "Even shares: 40, 30, 30")
+  check(clickOn(2589, "Rise") and shown("Fall"), "Linen Cloth to fall")
+  check(clickOn(2771, "+") and shown("shares add up to 110%"), "a share goes up in steps of 10")
+  check(clickOn(2771, "+") and shown("shares add up to 110%"), "and stays at 50% at most")
+  check(clickOn(2771, "-") and clickOn(2771, "-") and shown("shares add up to 90%"), "and down")
+  check(clickOn(2771, "+") and shown("Ready to seal: 100%"), "back to 40%")
+  check(click("Seal picks") and said("picks sealed for week 1"), "sealed")
+  check(shown("These are your sealed picks."), "the panel says so")
+  mira:addPick(mira.store.active, 2771) mira:addPick(mira.store.active, 2318)
+  mira:flip(mira.store.active, 2318)
+  check(mira:seal(mira.store.active), "Mira seals hers")
+  exchange(4)
+  local sealedMsg = false
+  for _, m in ipairs(addonSent) do if m.kind == "GUILD" and m.text:find("|C|", 1, true) then sealedMsg = true end end
+  check(sealedMsg, "the seal goes out over guild chat as a hidden addon message")
+  check(shown("2 of 2 members have sealed"), "Mira's seal arrives: 2 of 2")
+  check(mira:sealedCount(mira.store.active, 1) == 2, "and Mira's copy has Tester's")
+  local early = mira:standings(mira.store.active, 1)
+  for _, r in ipairs(early) do check(#r.picks == 0, "before the lock nobody's picks can be read") end
+
+  -- the lock passes: both copies note the prices, show their picks, and the week runs on TSM's prices
+  serverBase = serverBase + WEEK
+  exchange(40)
+  price(2771, 1200) price(2589, 900) price(2592, 1100) price(2318, 900)
+  click("This week")
+  check(shown("Week 1") and shown("live until"), "This week: week 1, live")
+  check(shown("Mira") and shown("+15.0%") and shown("Tester") and shown("+14.0%"),
+    "Mira +15.0% (tin up 20% at half, leather down 10% at half), Tester +14.0% (8 + 3 + 3)")
+  check(shown("Tin Ore up 40% +20.0%") and shown("Linen Cloth down 30% +10.0%"), "each pick with its share and how it did")
+  local first
+  for _, f in ipairs(frames) do local t = rawget(f, "label") if t and visible(f) and t == "1." then first = f end end
+  check(first ~= nil, "places are numbered")
+
+  -- the next lock: the end prices are noted; three days on the week is final and the season counts it
+  serverBase = serverBase + WEEK
+  exchange(40)
+  serverBase = serverBase + 2 * 86400
+  exchange(5)
+  click("This week")
+  check(shown("Week 2"), "This week follows the clock: week 2")
+  click("< Earlier")
+  check(shown("Week 1") and shown("final"), "week 1 is final")
+  check(shown("+15.0%") and shown("+14.0%") and not shown("live"), "with the same numbers, no longer live")
+  click("Season")
+  check(shown("December 2026 season") and shown("Mira") and shown("+15.0%"), "the December season: Mira leads")
+  check(click("< Earlier") and shown("November 2026 season, final.") and shown("No finished week in this season."), "an earlier month")
+  check(click("Later >") and shown("December 2026 season so far"), "and back")
+  local mRows = mira:season(mira.store.active)
+  local tRows = L:season(L.store.active)
+  check(#mRows == 2 and #tRows == 2 and mRows[1].who == tRows[1].who and mRows[1].total == tRows[1].total,
+    "both copies have the same season")
+
+  -- leagues: a private one with its own hidden channel, invitations both ways, leaving
+  click("Leagues")
+  check(shown("Gold Lords") and shown("(in use)") and shown("2 members") and shown("guild"), "Leagues: the guild's, in use")
+  local box = hinted("League name, or a code to join")
+  typeIn(box, "Pals")
+  check(click("Create private league") and said("its code is "), "a private league is made from its name")
+  local code
+  for lid in pairs(L.store.leagues) do code = code or lid:match("^p:(%w+)$") end
+  check(code and channels["FlpLg" .. code], "its hidden channel is joined from the click")
+  check(shown("Pals") and shown("code " .. tostring(code)), "it is listed with its code")
+  SlashCmdList["FLIPPY"]("league invite Mira")
+  exchange(2)
+  check(said("invitation to Pals sent to Mira"), "/fp league invite: to the private league")
+  check(mira.store.invites["p:" .. code] and mira.store.invites["p:" .. code].name == "Pals", "the invitation reaches Mira by whisper")
+  check(mira:joinCode(code), "and she joins with it")
+  local mates = mira:createPrivate("Mira's Mates")
+  mira:invite(mates, "Tester-Normal")
+  exchange(30)
+  check(shown("Mira invites you to Mira's Mates"), "an invitation to this window is listed")
+  check(clickNth("Join", 1) and shown("Mira's Mates"), "and joined with one click")
+  check(L:count() == 3, "three leagues at most, and now three")
+  check(#L:members("p:" .. code) == 2, "Pals has both")
+  local usePals = false
+  for _, f in ipairs(frames) do                             -- the Use button on Pals' row
+    local c = rawget(f, "cells")
+    if c and rawget(f, "btn") and visible(f) and plain(rawget(c[1], "label") or ""):find("^Pals") then
+      f.btn.scripts.OnClick(f.btn) draw() usePals = true
+    end
+  end
+  check(usePals and shown("Pals  >"), "Use puts a league in use")
+  SlashCmdList["FLIPPY"]("league leave")
+  check(said("you left Pals") and L:count() == 2 and channels["FlpLg" .. code], "/fp league leave: gone; the channel stays for the goodbye")
+  exchange(30)
+  check(#mira:members("p:" .. code) == 1, "Mira's copy hears the goodbye")
+  check(leftChannels[#leftChannels] == "FlpLg" .. code and not channels["FlpLg" .. code], "and then the channel is left")
+  check(L.tooLong == nil and mira.tooLong == nil, "no message was ever too long for the game")
+  tab("Deals")
+  check(not shown("Seal picks") and not shown("Join guild league"), "back on Deals the League panel is gone")
+end
 return failures

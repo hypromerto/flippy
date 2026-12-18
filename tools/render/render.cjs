@@ -20,6 +20,7 @@ const L = lauxlib.luaL_newstate();
 lualib.luaL_openlibs(L);
 const set = (name, file) => { lua.lua_pushstring(L, to_luastring(fs.readFileSync(path.join(root, file), "utf8"))); lua.lua_setglobal(L, to_luastring(name)); };
 set("ENGINE_SRC", "Flippy/Engine.lua"); set("VIEW_SRC", "Flippy/View.lua"); set("UI_SRC", "Flippy/UI.lua");
+set("LEAGUE_SRC", "Flippy/League.lua"); set("LEAGUEUI_SRC", "Flippy/LeagueUI.lua");
 set("DATA_SRC", "Flippy/Data.lua"); set("VENDOR_SRC", "Flippy/VendorData.lua");
 const scene = fs.readFileSync(path.join(__dirname, "scene.lua"), "utf8");
 if (lauxlib.luaL_loadbuffer(L, to_luastring(scene), null, to_luastring("@scene.lua")) !== lua.LUA_OK || lua.lua_pcall(L, 0, 0, 0) !== lua.LUA_OK) {

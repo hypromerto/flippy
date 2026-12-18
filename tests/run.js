@@ -41,6 +41,8 @@ if (lauxlib.luaL_loadbuffer(L, to_luastring(prelude + test), null, to_luastring(
 // 2b. the window's wiring, against hollow frames
 set("UI_SRC", ui);
 set("VIEW_SRC", fs.readFileSync(path.join(addon, "View.lua"), "utf8"));
+set("LEAGUE_SRC", fs.readFileSync(path.join(addon, "League.lua"), "utf8"));
+set("LEAGUEUI_SRC", fs.readFileSync(path.join(addon, "LeagueUI.lua"), "utf8"));
 const smoke = fs.readFileSync(path.join(here, "ui_smoke.lua"), "utf8");
 if (lauxlib.luaL_loadbuffer(L, to_luastring(smoke), null, to_luastring("@ui_smoke.lua")) !== lua.LUA_OK ||
     lua.lua_pcall(L, 0, 1, 0) !== lua.LUA_OK) {
@@ -63,8 +65,35 @@ lua.lua_settop(L, 0);
   else console.log(`VendorData.lua: ${lua.lua_tointeger(L, -1)} vendor goods`);
   lua.lua_settop(L, 0);
 }
-for (const [name, src] of [["UI.lua", ui], ["View.lua", fs.readFileSync(path.join(addon, "View.lua"), "utf8")]]) {
+for (const [name, src] of [["UI.lua", ui], ["View.lua", fs.readFileSync(path.join(addon, "View.lua"), "utf8")],
+                           ["LeagueUI.lua", fs.readFileSync(path.join(addon, "LeagueUI.lua"), "utf8")]]) {
+  if (name === "LeagueUI.lua" && /[^.\w]goto\s|\/\/|<<|>>|[^~=<>]&[^&]/.test(src.replace(/--.*$/gm, ""))) fail(name + " uses syntax Lua 5.1 does not have");
   if (lauxlib.luaL_loadbuffer(L, to_luastring(src), null, to_luastring("@" + name)) !== lua.LUA_OK) fail(to_jsstring(lua.lua_tostring(L, -1)));
+  lua.lua_settop(L, 0);
+}
+// Flippy League: its own Lua state, with a stand-in for the game's bit library (bitlib: band, bxor, ...)
+{
+  const L = lauxlib.luaL_newstate();
+  lualib.luaL_openlibs(L);
+  const league = fs.readFileSync(path.join(addon, "League.lua"), "utf8");
+  if (/[^.\w]goto\s|\/\/|<<|>>|[^~=<>]&[^&]/.test(league.replace(/--.*$/gm, ""))) fail("League.lua uses syntax Lua 5.1 does not have");
+  lua.lua_pushstring(L, to_luastring(league)); lua.lua_setglobal(L, to_luastring("LEAGUE_SRC"));
+  const shim = `bit = {}
+    local function i(x)                     -- as signed 32-bit, as the game's library may answer
+      x = math.floor(x) % 4294967296
+      if x >= 2147483648 then x = x - 4294967296 end
+      return math.tointeger(x)
+    end
+    function bit.band(a, b) return i(a) & i(b) end
+    function bit.bxor(a, b) return i(a) ~ i(b) end
+    function bit.bor(a, b) return i(a) | i(b) end`;
+  const test = fs.readFileSync(path.join(here, "league_test.lua"), "utf8");
+  if (lauxlib.luaL_loadbuffer(L, to_luastring(shim + "\n" + test), null, to_luastring("@league_test.lua")) !== lua.LUA_OK ||
+      lua.lua_pcall(L, 0, 1, 0) !== lua.LUA_OK) {
+    fail(to_jsstring(lua.lua_tostring(L, -1)));
+  } else {
+    failed += lua.lua_tointeger(L, -1);
+  }
   lua.lua_settop(L, 0);
 }
 // the price files: Flippy's own Data.lua (item facts, and before 1.3.0 one bundled table), then each region's

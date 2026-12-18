@@ -50,9 +50,10 @@ View.columns = {
   sold   = { { "Qty", 40 }, { "Each", 70 }, { "Cost", 72 }, { "Brought in", 80 }, { "Profit", 84 }, { "Sold", 70 }, { "Money", 110 } },
   ledger = { { "Bought", 54 }, { "Sold", 46 }, { "Held", 44 }, { "Listed", 50 }, { "Spent", 76 }, { "Brought in", 84 }, { "Profit", 92 } },
   log    = {},
+  league = {},                                 -- the League tab draws its own panel (LeagueUI.lua)
 }
 View.tabs = { { "deals", "Deals" }, { "watch", "Watch" }, { "sell", "Sell" }, { "listed", "Listed" }, { "sold", "Sold" }, { "vendor", "Vendor" },
-              { "ledger", "Ledger" }, { "log", "Log" } }
+              { "ledger", "Ledger" }, { "log", "Log" }, { "league", "League" } }
 
 -- deals: profit and resale price are the careful ones (resold just under the next live listing)
 function View.deals(engine, now, money)
