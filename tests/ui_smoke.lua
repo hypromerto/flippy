@@ -443,6 +443,7 @@ for i = #printed, 1, -1 do printed[i] = nil end
 SlashCmdList["FLIPPY"]("prices")
 local said = table.concat(printed, "\n")
 check(said:find("EU Normal Alliance", 1, true) and not said:find("eu-normal-horde", 1, true), "/fp prices: your faction's tables only")
+check(said:find("Region EU (from GetCurrentRegion)", 1, true), "/fp prices: the region, and how the game told it")
 SlashCmdList["FLIPPY"]("prices nonsense")
 check(FlippyDB.houseFor["Normal-Alliance"] == nil, "an unknown name changes nothing")
 SlashCmdList["FLIPPY"]("prices normal-alliance")

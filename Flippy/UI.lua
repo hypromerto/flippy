@@ -229,13 +229,14 @@ end
 -- (else the largest) until a whole sweep of your auction house says which table fits it best.
 local houses = { list = {}, current = nil, key = nil, matched = false }
 
+-- -> "EU" or "US" (nil when the game will not say), and how it was told
 local function playerRegion()
   local ok, r = pcall(function() return GetCurrentRegion and GetCurrentRegion() end)
-  if ok and r == 1 then return "US" elseif ok and r == 3 then return "EU" end
+  if ok and r == 1 then return "US", "GetCurrentRegion" elseif ok and r == 3 then return "EU", "GetCurrentRegion" end
   local okP, portal = pcall(function() return GetCVar and GetCVar("portal") end)
   portal = okP and type(portal) == "string" and portal:upper() or nil
-  if portal == "US" or portal == "EU" then return portal end
-  return nil
+  if portal == "US" or portal == "EU" then return portal, "the portal setting" end
+  return nil, (ok and r ~= nil) and ("GetCurrentRegion said " .. tostring(r)) or "no answer"
 end
 
 local function loadPrices(region)
@@ -247,7 +248,8 @@ end
 -- your house's candidates: the tables of your region and faction (a table bundled in Data.lua itself, as before
 -- 1.3.0, counts when there is no other)
 local function findHouses()
-  local region = playerRegion()
+  local region, how = playerRegion()
+  houses.regionHow = how
   loadPrices(region)
   local faction = UnitFactionGroup and UnitFactionGroup("player")
   local list = {}
@@ -288,7 +290,10 @@ local function housesLine()
     parts[#parts + 1] = h.slug .. (h == houses.current and " [in use]" or "") ..
       (sc and string.format(" (off by %.0f%%)", (math.exp(sc) - 1) * 100) or "")
   end
-  return #parts > 0 and ("Your region and faction's tables: " .. table.concat(parts, ", ")) or "no tables for your region and faction"
+  local where = houses.region and (houses.region .. " (from " .. tostring(houses.regionHow) .. ")")
+    or ("not known (" .. tostring(houses.regionHow) .. "): both regions loaded")
+  return "Region " .. where .. ". " .. (#parts > 0 and ("Tables for your region and faction: " .. table.concat(parts, ", "))
+    or "No tables for your region and faction.")
 end
 
 local function onSweep(seen)
