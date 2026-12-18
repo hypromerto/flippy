@@ -11,8 +11,8 @@
 -- No frames in this file, so it can be tested outside the game (addon/tests). Everything it needs from
 -- the game is passed in:
 --   api   C_AuctionHouse
---   data  FlippyData.items: [itemID] = { maxBuy, worth, saleRatePct, soldPerDay, name, isCommodity,
---         off (1: a slower seller, searched for deals only once you switch it on) }
+--   data  your house's table (FlippyHouses[slug].items): [itemID] = { maxBuy, worth, saleRatePct, soldPerDay, name,
+--         isCommodity, off (1: a slower seller, searched for deals only once you switch it on), margin % }
 --   env.pick[itemID] = true / false: your own choice on the Watch tab, over the table's (kept between sessions)
 --   env.watch[itemID] = { p = cheapest at the last sweep, q = units listed, t, g = units gone between sweeps,
 --         s = seconds of sweeps compared, v = what the last close look found, vt = when }
@@ -81,7 +81,7 @@ Engine.DEFAULTS = {
   deMinWorth = 3500,    -- copper: ignore low-value gear whose expected DE yield is under 35s
   deCap = 4,            -- max units of one DE itemID held at once
   deMaxTotal = 16,      -- max total DE items queued in book.de at once
-  -- V3 Quant: Commodity Ladder Gap-Sweep / Wall-Reset (active capital deployment on liquid order books)
+  -- gap-sweeps: buying a thin layer of cheap units that sits under a deeper price level of a busy commodity
   wallReset = true,         -- sweep thin cheap commodity walls below a deeper higher wall
   resetDailyShare = 0.15,   -- max fraction of daily sales bought in one gap-sweep (clears in ~2-4h)
   resetMinMargin = 0.18,    -- minimum net ROI after 5% AH cut and expected deposit
@@ -90,7 +90,7 @@ Engine.DEFAULTS = {
   resetMaxUnitRatio = 1.00, -- never pay above 100% of worth for any unit in a gap-sweep
   resetLookRatio = 0.92,    -- inspect liquid commodities (>=40/d, >=45% rate) whenever minPrice <= 92% of worth
   gapCheckCooldown = 180,   -- seconds before re-inspecting an unchanged gap-look commodity
-  -- V3 Quant: Short-Time Bid-Sniping (ending-soon <30m auctions with zero buyout competition)
+  -- bids: auctions with under 30 minutes left whose bid is far under what the item resells for
   bidEnabled = true,        -- bid on Short (<30m) watched items listed far below worth
   bidMaxSeconds = 1800,     -- only bid on Short auctions (<= 30 min left) so gold is never locked long
   bidDiscount = 0.85,       -- bid must be <= 85% of maxBuy (extra 15% safety cushion)
@@ -119,7 +119,7 @@ function Engine.new(api, data, env, opts)
   self:migrate()
   self.offers, self.undercut, self.lead, self.cancelCool = {}, {}, {}, {}
   self.mats = env.mats or {}
-  self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0 }
+  self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0, skill = 0 }
   self.lastDeStats = nil
   self.asked = {}               -- itemID -> the close look waiting for the game's answer, current or not
   -- the game's own key for each item, as the sweep lists it. A search with a key the game does not know (a
@@ -133,6 +133,7 @@ function Engine.new(api, data, env, opts)
   -- so Flippy buys only for vendors (a vendor pays the same everywhere) and offers nothing for sale
   self.house = "faction"
   self.vendors = env.vendors or {}
+  self.vendorLive = env.vendorLive or {}                       -- [id] = { worth, sale rate %, sold a day } on your house
   self.sell = env.sell or {}    -- [id] = what a vendor pays for one (the client's SellPrice)
   env.seen, env.vendorPrices = env.seen or {}, env.vendorPrices or {}
   self.seen, self.vendorPrices = env.seen, env.vendorPrices
@@ -141,7 +142,64 @@ function Engine.new(api, data, env, opts)
   self.pick, self.watch, self.wseen, self.mineBought, self.watchVersion = env.pick, env.watch, {}, {}, 0
   self.margin = env.margin or 0.2                              -- what the table's most to pay leaves (FlippyData.margin)
   self.hour = {}                                               -- this hour's cheapest listings, per item (not kept)
+  self.sweepMin = {}                                           -- every item's cheapest listing in the sweep under way
   return self
+end
+
+-- another house's table: its prices from now on (Flippy found it matches your auction house better)
+function Engine:setData(items, mats, margin, vendorLive)
+  self.data, self.mats, self.margin = items, mats or {}, margin or 0.2
+  self.vendorLive = vendorLive or {}
+  self.dealByKey, self.queue = {}, {}
+end
+
+-- an item's name: the table's, or the game's own when the table has only "item 123" (an item the publisher had
+-- no name for)
+function Engine:nameOf(id)
+  local d = self.data[id]
+  local n = d and d[5]
+  if (not n or n:match("^item %d+$")) and self.env.itemName then
+    local g = self.env.itemName(id)
+    if g and g ~= "" then return g end
+  end
+  return n or ("item " .. id)
+end
+
+-- which house's table fits your auction house: every candidate's worth against your sweep's cheapest listing of
+-- the same commodities. -> best candidate (nil when fewer than `minItems` could be compared), scores by slug
+-- (median of |ln(cheapest / worth)|: 0 is a perfect match), and how many items each score rests on.
+-- Pure, for tests: `seen` = { [itemID] = copper }, candidates = { { slug, items }, ... }
+function Engine.matchHouse(seen, candidates, minItems)
+  local best, bestScore, scores, counts = nil, nil, {}, {}
+  for _, c in ipairs(candidates) do
+    local v = {}
+    for id, d in pairs(c.items or {}) do
+      local p = seen[id]
+      if p and p > 0 and d[6] == 1 and (d[2] or 0) > 0 and d[7] ~= 1 then v[#v + 1] = math.abs(math.log(p / d[2])) end
+    end
+    counts[c.slug] = #v
+    if #v >= (minItems or 40) then
+      table.sort(v)
+      local n = #v
+      local score = (n % 2 == 1) and v[(n + 1) / 2] or (v[n / 2] + v[n / 2 + 1]) / 2
+      scores[c.slug] = score
+      if not bestScore or score < bestScore then best, bestScore = c, score end
+    end
+  end
+  return best, scores, counts
+end
+
+-- the Enchanting skill a disenchant of gear of this item level needs: 1 up to level 20, then 25 more for every
+-- 5 levels (ASSUMED from Classic's tables: 21-25 -> 25, 26-30 -> 50, ..., 56-60 -> 200, 61-65 -> 225)
+function Engine.deSkillNeeded(itemLevel)
+  if not itemLevel or itemLevel <= 20 then return 1 end
+  return 25 * math.ceil((itemLevel - 20) / 5)
+end
+
+-- whether your Enchanting skill can take gear of this level apart; false when the game would not say your skill
+function Engine:canDisenchant(itemLevel)
+  local skill = self.env.deSkill and self.env.deSkill()
+  return skill ~= nil and Engine.deSkillNeeded(itemLevel) <= skill
 end
 
 -- ---------------------------------------------------------------- worth: the table's, lowered by your own sweeps
@@ -234,17 +292,17 @@ function Engine:deWorth(itemKey)
     elseif eff >= 31 then dust, dustN, ess, essN, shard = 11083, 3.0, 11134, 1.4, 11138
     else                  dust, dustN, ess, essN, shard = 11083, 1.4, 11082, 1.4, 11084 end
     if isWep then
-      return floor(0.75 * essN * m(ess) + 0.20 * dustN * m(dust) + 0.04 * m(shard)), name, false
+      return floor(0.75 * essN * m(ess) + 0.20 * dustN * m(dust) + 0.04 * m(shard)), name, false, eff
     else
-      return floor(0.75 * dustN * m(dust) + 0.20 * essN * m(ess) + 0.04 * m(shard)), name, false
+      return floor(0.75 * dustN * m(dust) + 0.20 * essN * m(ess) + 0.04 * m(shard)), name, false, eff
     end
   elseif quality == 3 then
     local shard = (eff >= 56 and 14344) or (eff >= 51 and 14343) or (eff >= 46 and 11178) or (eff >= 41 and 11177)
                or (eff >= 36 and 11139) or (eff >= 31 and 11138) or 11084
-    return floor(0.98 * m(shard)), name, false
+    return floor(0.98 * m(shard)), name, false, eff
   elseif quality == 4 then
     local mat = eff >= 56 and 20725 or (eff >= 51 and 14344 or 0)
-    return mat > 0 and floor(0.98 * m(mat)) or 0, name, false
+    return mat > 0 and floor(0.98 * m(mat)) or 0, name, false, eff
   end
   return 0, name, false
 end
@@ -331,8 +389,8 @@ function Engine:beginSweep(now)
   end
   self.roundStartedAt = now
   self.state, self.sweepStarted, self.rows, self.lastCount = "sweep", now, 0, -1
-  self.vseen, self.listedNow, self.wseen, self.deSeenSweep = {}, {}, {}, {}
-  self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0 }
+  self.vseen, self.listedNow, self.wseen, self.deSeenSweep, self.sweepMin = {}, {}, {}, {}, {}
+  self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0, skill = 0 }
   self.pages, self.looksDone, self.looksTotal = 0, 0, 0       -- for the progress bar
   self.queue, self.seenThisSweep = {}, {}
   local api, query = self.api, self.env.browseQuery
@@ -362,7 +420,7 @@ function Engine:depositFor(itemID, qty, pooled)
 end
 
 -- the deposit you can expect to lose on a deal: lost when the auction does not sell (expires or is cancelled),
--- back with the money when it does; the chance it sells is the item's sale rate across the region
+-- back with the money when it does; the chance it sells is the item's estimated sale rate on your house
 function Engine:expectedDepositLoss(itemID, qty, pooled, ratePct)
   local p = min(1, max(0, (ratePct or 50) / 100))
   return floor(self:depositFor(itemID, qty, pooled) * (1 - p))
@@ -387,13 +445,17 @@ function Engine:considerDE(row)
   local price = row.minPrice or 0
   if price <= 0 then return end
   local st = self.deStats
-  local deVal, name, cold = self:deWorth(key)
+  local deVal, name, cold, eff = self:deWorth(key)
   if cold then
     if st then st.seen = st.seen + 1; st.cold = st.cold + 1 end
     return
   end
   if deVal <= 0 then return end
   if st then st.seen = st.seen + 1; st.priced = st.priced + 1 end
+  if not self:canDisenchant(eff) then                          -- beyond your Enchanting skill: you could not take it apart
+    if st then st.skill = (st.skill or 0) + 1 end
+    return
+  end
   if self:deHeldCount() >= (o.deMaxTotal or 16) then return end
   local held = self.book.de and self.book.de[vid]
   if held and (held.q or 0) >= (o.deCap or 4) then return end
@@ -419,6 +481,8 @@ function Engine:considerRow(row)
   local vid = key and key.itemID
   if vid and (key.itemSuffix or 0) == 0 and (key.battlePetSpeciesID or 0) == 0 then
     self.rowKey[vid], self.listedNow[vid] = key, true
+    local p = row.minPrice or 0
+    if p > 0 and not row.containsOwnerItem and (not self.sweepMin[vid] or p < self.sweepMin[vid]) then self.sweepMin[vid] = p end
   end
   if self.house == "blackwater" then return end                -- no deals: the price table is your own house's
   if vid and self.vendors[vid] and (row.minPrice or 0) > 0 then    -- vendor goods: the live level, for the Vendor tab
@@ -459,7 +523,7 @@ function Engine:considerRow(row)
                                         gain = self:worthOf(vid) - price, poor = poor }
         return
       elseif price > 0 and self.opts.wallReset and d[6] == 1 and d[4] >= 40 and d[3] >= 45 then
-        -- V3 Quant: inspect high-velocity liquid commodities dipping <= 92% of worth for thin-wall gap-sweeps
+        -- busy commodities whose cheapest listing dips to 92% of worth or less: looked at for a gap-sweep
         local worth = self:worthOf(vid)
         if worth >= 300 and price <= floor(worth * (self.opts.resetLookRatio or 0.92)) then
           local resetCap = max(1, floor((self.opts.resetDailyShare or 0.15) * d[4]))
@@ -486,7 +550,8 @@ function Engine:onBrowse(rows, now, replace)
   if self.state ~= "sweep" then return end
   if replace then
     self.rows, self.queue, self.seenThisSweep, self.vseen, self.listedNow, self.wseen, self.deSeenSweep = 0, {}, {}, {}, {}, {}, {}
-    self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0 }
+    self.sweepMin = {}
+    self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0, skill = 0 }
   end
   for i = 1, #rows do self:considerRow(rows[i]) end
   local api = self.api
@@ -511,6 +576,13 @@ function Engine:finishSweep(now)
       self.seen[id] = { p = x and x.p, q = x and x.q or 0, t = t }
     end
     self:recordWatch(t)
+    -- a whole sweep of your house: the window may find another house's table fits it better; then a fresh round
+    -- with those prices, and this round's looks are dropped
+    if self.env.onSweep and self.env.onSweep(self.sweepMin, now) then
+      self.lastSweepSeconds = now - (self.sweepStarted or now)
+      self.state, self.nextSweepAt, self.queue = "wait", now, {}
+      return
+    end
   end
   self.lastSweepSeconds = now - (self.sweepStarted or now)
   self.env.log({ e = "sweep", d = self.lastSweepSeconds, n = self.rows })
@@ -597,7 +669,7 @@ function Engine:budget()
   return floor(self.env.money() * self.opts.spendShare)
 end
 
--- V3 Quant: inspect a liquid commodity's full order book for a safe thin-wall gap-sweep / reset.
+-- a gap-sweep: a busy commodity's cheap units, up to the next deeper price level, bought to be listed again there.
 -- Safety guarantees:
 --   1) qty <= min(dailyCap, 15% of daily sales) so buyers absorb it in ~2-4 hours
 --   2) avgUnit <= 90% of worth & maxUnit <= 100% of worth (profitable even if undercut back to worth!)
@@ -677,14 +749,14 @@ function Engine:readCommodity(itemID, now, c)
   table.sort(allLevels, function(a, b) return a[1] < b[1] end)
   local cap = max(1, floor(o.dailyShare * sold)) - self:holding(itemID)
 
-  -- helper: emit a V3 Ladder Gap-Sweep deal if a safe wall-reset exists on this commodity
+  -- a gap-sweep deal, if one is safe on this commodity
   local function tryGapSweep()
     if cap < 1 then return nil end
     local g = self:findGapSweep(itemID, allLevels, worth, sold, d, cap, now)
     if not g then return nil end
     self:addDeal({ kind = "commodity", key = "c" .. itemID, itemID = itemID, qty = g.qty, total = g.total,
                    unit = floor(g.total / g.qty), maxUnit = g.top, worth = g.resale, profit = g.paper,
-                   name = d[5] .. " [GAP]", rate = d[3], sold = sold, seen = now, next = g.next, paper = g.paper,
+                   name = self:nameOf(itemID) .. " [GAP]", rate = d[3], sold = sold, seen = now, next = g.next, paper = g.paper,
                    gap = true, itemKey = c and c.itemKey })
     self:verdict(itemID, "deal", now)
     return self.dealByKey["c" .. itemID]
@@ -753,7 +825,7 @@ function Engine:readCommodity(itemID, now, c)
   end
   local gap = (not poor and full and full.ok) and (full.paper - pick.paper) or 0
   self:addDeal({ kind = "commodity", key = "c" .. itemID, itemID = itemID, qty = pick.qty, total = pick.total,
-                 unit = floor(pick.total / pick.qty), maxUnit = pick.top, worth = worth, profit = pick.profit, name = d[5],
+                 unit = floor(pick.total / pick.qty), maxUnit = pick.top, worth = worth, profit = pick.profit, name = self:nameOf(itemID),
                  rate = d[3], sold = sold, seen = now, next = pick.next, paper = pick.paper, poor = poor or nil,
                  purseGap = gap > 0 and gap or nil, itemKey = c and c.itemKey })
   self:verdict(itemID, poor and "poor" or "deal", now)
@@ -767,7 +839,7 @@ function Engine:readItem(itemKey, now)
   local t = self:epoch(now)
   self:pruneBids(t)
   local myName = self.env.playerName and self.env.playerName() or nil
-  -- every unit for sale, cheapest first; also scan Short (<30m) low-bid auctions for V3 Bid-Sniping
+  -- every unit for sale, cheapest first; also auctions with under 30 minutes left and a low bid
   local units, count, bestBid = {}, 0, nil
   for i = 1, api.GetNumItemSearchResults(itemKey) do
     local r = api.GetItemSearchResultInfo(itemKey, i)
@@ -797,7 +869,7 @@ function Engine:readItem(itemKey, now)
   end
   table.sort(units, function(a, b) return a.price < b.price end)
 
-  -- helper: V3 Short-Time Bid-Snipe fallback when buyout is absent or too dear
+  -- a bid, when there is no buyout or it is too dear
   local function tryBidSnipe()
     if not o.bidEnabled or not bestBid or worth < 5000 then return nil end
     local bidPrice, br = bestBid.price, bestBid.r
@@ -818,7 +890,7 @@ function Engine:readItem(itemKey, now)
     local key = "b" .. br.auctionID
     self:addDeal({ kind = "item", key = key, bid = true, itemID = itemID, auctionID = br.auctionID, qty = 1,
                    total = bidPrice, unit = bidPrice, maxUnit = bidPrice, worth = worth, profit = profit,
-                   name = d[5] .. " [BID]", rate = d[3], sold = d[4], seen = now, next = nextPrice,
+                   name = self:nameOf(itemID) .. " [BID]", rate = d[3], sold = d[4], seen = now, next = nextPrice,
                    paper = paper, itemKey = itemKey })
     self:verdict(itemID, "deal", now)
     return self.dealByKey[key]
@@ -864,7 +936,7 @@ function Engine:readItem(itemKey, now)
     return
   end
   self:addDeal({ kind = "item", key = "i" .. best.auctionID, itemID = itemID, auctionID = best.auctionID, qty = 1,
-                 total = price, unit = price, maxUnit = price, worth = worth, profit = profit, name = d[5],
+                 total = price, unit = price, maxUnit = price, worth = worth, profit = profit, name = self:nameOf(itemID),
                  rate = d[3], sold = d[4], seen = now, next = nextPrice, paper = paper, itemKey = itemKey, poor = poor or nil })
   self:verdict(itemID, poor and "poor" or "deal", now)
   return self.dealByKey["i" .. best.auctionID]
@@ -1008,7 +1080,7 @@ function Engine:endPurchase(result, now, detail, keep)
     v.q, v.at, v.inBags, v.inMail = v.q + deal.qty, t, nil, true      -- a purchase arrives by mail
     self.book.vend[deal.itemID] = v
   elseif result == "bought" and deal.bid then
-    -- V3 Quant: Short-time bid placed; tracked in book.bids until won (promoted to book.stock on mail) or outbid
+    -- a bid placed: kept in book.bids until the mail says won (then it joins book.stock) or outbid
     local paid = deal.total
     local t = self:epoch(now)
     self.book.bids = self.book.bids or {}
@@ -1055,8 +1127,8 @@ function Engine:readDE(itemKey, c, now)
   if self:deHeldCount() >= (o.deMaxTotal or 16) then return end
   local held = self.book.de and self.book.de[itemID]
   if held and (held.q or 0) >= (o.deCap or 4) then return end
-  local deVal, name = self:deWorth(itemKey)
-  if deVal < (o.deMinWorth or 3500) then return end
+  local deVal, name, _, eff = self:deWorth(itemKey)
+  if deVal < (o.deMinWorth or 3500) or not self:canDisenchant(eff) then return end
   if self:worthOf(itemID) > deVal * 1.15 then return end
   local best
   for i = 1, api.GetNumItemSearchResults(itemKey) do
@@ -1170,14 +1242,14 @@ end
 -- ---------------------------------------------------------------- the book: what you hold and what you listed
 
 -- each round, AFTER new deals so deals are checked with zero delay:
--- 1) price any stock currently in your bags (so Cyan posts immediately after mailbox trips)
+-- 1) price any stock currently in your bags (so it can be posted right after a trip to the mailbox)
 -- 2) every `undercutEvery` sweeps (or when an auction needs numbering/chat confirmation), query owned auctions & check undercuts
 function Engine:queueBook(now)
   if self.house == "blackwater" then self.offers, self.undercut = {}, {} return end   -- nothing of yours is sold there
   local book, tail, seen = self.book, {}, {}
   local listed = self:listed(self.house)
   local checkEvery = max(1, self.opts.undercutEvery or 3)
-  local checkListed = (self.sweeps % checkEvery == 1)
+  local checkListed = ((self.sweeps - 1) % checkEvery == 0)   -- sweeps 1, 1 + N, 1 + 2N, ... (every sweep when N = 1)
   local watch = false
   for _, r in pairs(book.auctions) do
     if r.st == "sold" and r.src == "chat" and not r.settled then watch, checkListed = true, true end
@@ -2118,11 +2190,12 @@ function Engine:vendorDeals(t, merchant)
   local o, list = self.opts, {}
   for id, v in pairs(self.vendors) do
     local m = merchant and merchant[id]
-    if not merchant or m then
+    if (not merchant or m) and self.vendorLive[id] then
       local vp = self.vendorPrices[id]
       local buy = (m and m.p) or (vp and vp.p) or v[1]
       local seen = self.seen[id]
-      local worth, sold = v[2], v[4]
+      local live = self.vendorLive[id]
+      local worth, sold, rate = live and live[1] or 0, live and live[3] or 0, live and live[2] or 0
       local resale, how
       if seen and seen.p then resale, how = min(worth, seen.p - 1), "live"     -- just under the cheapest, never over worth
       elseif seen then resale, how = worth, "none listed"
@@ -2133,7 +2206,7 @@ function Engine:vendorDeals(t, merchant)
         local where = v[6]
         if vp and vp.npc then where = vp.npc .. ((vp.zone and vp.zone ~= "") and (" (" .. vp.zone .. ")") or "") end
         list[#list + 1] = { id = id, name = v[5], where = where, buy = buy, resale = resale, profit = profit, how = how,
-          listed = seen and seen.q, sold = sold, rate = v[3], daily = floor(profit * share),
+          listed = seen and seen.q, sold = sold, rate = rate, daily = floor(profit * share),
           limited = (vp and vp.lim ~= nil) and (vp.lim == 1) or (v[7] == 1),   -- what you saw at the vendor wins
           stock = (m and m.avail and m.avail >= 0 and m.avail) or (vp and vp.stock), stockAt = vp and vp.t, stockSeen = vp and vp.lim ~= nil,
           confirmed = v[8] == 1 or (vp ~= nil),                -- seen selling it in Forever (ForeverDB's scans, or your own visit)

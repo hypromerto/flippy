@@ -13,10 +13,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test the addon
+        run: |
+          cd tests
+          npm ci
+          node run.js
       - name: Package Flippy zip
         run: |
           cp LICENSE Flippy/LICENSE
-          zip -r "Flippy-${GITHUB_REF_NAME}.zip" Flippy
+          zip -r "Flippy-${GITHUB_REF_NAME}.zip" Flippy Flippy_EU Flippy_US
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

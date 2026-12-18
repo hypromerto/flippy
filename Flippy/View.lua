@@ -70,7 +70,7 @@ function View.deals(engine, now, money)
       button = { label = ready and "Buy" or "Check", grey = poor or not ready, act = function(e, t) return e:buy(d, t) end },
       tip = { "Costs " .. coins(d.total) .. " in all; dearest unit " .. coins(d.maxUnit) .. ".",
               "Next listing above it: " .. (d.next and coins(d.next) or "none") .. ". Usual worth: " .. coins(d.worth) .. ".",
-              d.rate .. "% of the auctions posted across the region sell; about " .. d.sold .. " sell a day.",
+              "About " .. d.sold .. " sell a day on your house (estimated from Blizzard's hourly listings).",
               string.format("Gold back in about %s: selling %d at half of that item's buyers (assumed), then the game's hour, then posting.",
                 View.age((d.hours or 0) * 3600), d.qty),
               string.format("Per hour: it grows what it costs by %.1f%% for every hour your gold is away. The list puts the fastest first.",
@@ -171,7 +171,7 @@ function View.listed(engine, t)
             tip[#tip + 1] = string.format("Cancel and relist at %s: the %s deposit is lost%s; if the new auction sells it leaves %s over what the goods cost. Its own %s deposit comes back on the sale, and is lost too if it is undercut again and cancelled, or expires.",
               coins(x.price), coins(x.deposit), x.fee > 0 and (" and the game charges " .. coins(x.fee) .. " to cancel") or "",
               View.signed(x.relist), coins(x.newDep))
-            tip[#tip + 1] = string.format("In the %s yours has left, about %d sell on your house (the region's rate per house); %d are ahead of yours.",
+            tip[#tip + 1] = string.format("In the %s yours has left, about %d sell on your house (estimated); %d are ahead of yours.",
               View.age(x.left), floor(x.buyers + 0.5), x.ahead)
             tip[#tip + 1] = ({
               loss = "So keep it up: posted again there it would bring less than the goods and the lost deposit cost. It may still sell, or the cheaper ones may go.",
@@ -231,11 +231,11 @@ function View.vendor(engine, t, merchant, sort)
                   (d.limited and ((d.stock or 0) .. " left") or "unlimited") .. ".")
                   or " Stock not yet seen by you: open the vendor once and Flippy records it.") ..
                 (d.confirmed and " Seen selling it in WoW Forever." or " From Classic's lists, not yet seen in Forever (marked ?)."),
-              live and string.format("Sells at: the lower of just under the cheapest listing (%s, your last sweep %s ago) and its usual sale price (%s: the lowest of your house's values and the region's real sales).",
+              live and string.format("Sells at: the lower of just under the cheapest listing (%s, your last sweep %s ago) and its usual price on your house (%s).",
                   coins(d.cheapest or 0), View.age(d.age), coins(d.worth or 0))
                 or ("Sells at: its usual sale price, " .. coins(d.worth or 0) .. " (" .. d.how .. ")."),
-              string.format("%d%% of auctions posted sell; about %.1f a day across the region. A day: profit x %d%% of that (assumed).",
-                d.rate, d.sold, math.floor(engine.opts.vendorShare * 100 + 0.5)),
+              string.format("About %.1f sell a day on your house (estimated). A day: profit x %d%% of that (assumed).",
+                d.sold, math.floor(engine.opts.vendorShare * 100 + 0.5)),
               d.resold and "+ Only vendors sell it (no drop, quest or craft): every one sold at auction was bought from a vendor and resold. Those sales are other players making this exact profit."
                 or "Other sources exist (drops, quests or crafts), so not every auction sale was a resale.",
               merchant and ("Suggested: " .. d.suggest .. ", about two days of your share. Buy them in the vendor window; Flippy books them.")

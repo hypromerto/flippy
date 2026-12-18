@@ -223,6 +223,89 @@ local function sayOnce(text)
   say(text)
 end
 
+-- ---------------------------------------------------------------- which house's prices
+-- Prices come one table per auction house (FlippyHouses, in the load-on-demand addons Flippy_EU and Flippy_US).
+-- Flippy loads your region's, keeps your faction's houses, and uses the one it last found matching your house
+-- (else the largest) until a whole sweep of your auction house says which table fits it best.
+local houses = { list = {}, current = nil, key = nil, matched = false }
+
+local function playerRegion()
+  local ok, r = pcall(function() return GetCurrentRegion and GetCurrentRegion() end)
+  if ok and r == 1 then return "US" elseif ok and r == 3 then return "EU" end
+  local okP, portal = pcall(function() return GetCVar and GetCVar("portal") end)
+  portal = okP and type(portal) == "string" and portal:upper() or nil
+  if portal == "US" or portal == "EU" then return portal end
+  return nil
+end
+
+local function loadPrices(region)
+  local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+  if not load then return end
+  for _, r in ipairs(region and { region } or { "EU", "US" }) do pcall(load, "Flippy_" .. r) end
+end
+
+-- your house's candidates: the tables of your region and faction (a table bundled in Data.lua itself, as before
+-- 1.3.0, counts when there is no other)
+local function findHouses()
+  local region = playerRegion()
+  loadPrices(region)
+  local faction = UnitFactionGroup and UnitFactionGroup("player")
+  local list = {}
+  for slug, h in pairs(FlippyHouses or {}) do
+    if h.items and (not region or h.region == region) and (not faction or h.faction == faction) then
+      local n = 0
+      for _ in pairs(h.items) do n = n + 1 end
+      list[#list + 1] = { slug = slug, label = h.label or slug, items = h.items, mats = h.mats, margin = h.margin,
+                          vendor = h.vendor, made = h.made, n = n }
+    end
+  end
+  if #list == 0 and FlippyData and FlippyData.items then
+    list[1] = { slug = "bundled", label = FlippyData.house or "bundled prices", items = FlippyData.items,
+                mats = FlippyData.mats, margin = FlippyData.margin, made = FlippyData.made, n = 0 }
+  end
+  table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.slug < b.slug end)
+  houses.list, houses.region, houses.faction = list, region, faction
+  houses.key = (GetRealmName and GetRealmName() or "?") .. "-" .. tostring(faction)
+  local want = db.houseFor[houses.key]
+  local pick = list[1]
+  for _, h in ipairs(list) do if want and h.slug == want.slug then pick = h end end
+  houses.current, houses.matched = pick, false
+  houses.manual = want and want.manual or nil
+  return pick
+end
+
+-- the prices the rest of the window reads (FlippyData.items and friends) follow the chosen house
+local function useHouse(h)
+  houses.current = h
+  FlippyData.items, FlippyData.mats, FlippyData.house, FlippyData.made = h.items, h.mats, h.label, h.made or FlippyData.made
+end
+
+-- after a whole sweep of your house: does another candidate's table fit it clearly better? -> true when switched
+local function housesLine()
+  local parts = {}
+  for _, h in ipairs(houses.list) do
+    local sc = houses.scores and houses.scores[h.slug]
+    parts[#parts + 1] = h.slug .. (h == houses.current and " [in use]" or "") ..
+      (sc and string.format(" (off by %.0f%%)", (math.exp(sc) - 1) * 100) or "")
+  end
+  return #parts > 0 and ("Your region and faction's tables: " .. table.concat(parts, ", ")) or "no tables for your region and faction"
+end
+
+local function onSweep(seen)
+  if houses.matched or houses.manual or #houses.list < 2 or not engine then return false end
+  local best, scores, counts = Engine.matchHouse(seen, houses.list, 40)
+  if not best then return false end                         -- too little of the house seen: try the next sweep
+  houses.matched, houses.scores, houses.counts = true, scores, counts
+  local cur = houses.current
+  if best ~= cur and scores[cur.slug] and scores[best.slug] > scores[cur.slug] * 0.85 then best = cur end
+  db.houseFor[houses.key] = { slug = best.slug, at = time() }
+  if best == cur then return false end
+  useHouse(best)
+  engine:setData(best.items, best.mats, best.margin, best.vendor)
+  say("prices: your auction house matches " .. best.label .. " best; its prices are used from now on (/fp prices)")
+  return true
+end
+
 local function sorts(...)
   local out, order = {}, Enum.AuctionHouseSortOrder
   for i = 1, select("#", ...) do
@@ -281,6 +364,31 @@ local function hasDisenchant()
   if C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(13262) then return true end
   if GetSpellInfo and GetSpellInfo("Disenchant") then return true end
   return false
+end
+
+-- your Enchanting skill (nil when the game will not say): the modern profession list, else the classic skill list
+local function enchantingSkill()
+  local ok, rank = pcall(function()
+    if GetProfessions and GetProfessionInfo then
+      local list = { GetProfessions() }
+      for i = 1, 2 do
+        local idx = list[i]
+        if idx then
+          local _, _, level, _, _, _, skillLine = GetProfessionInfo(idx)
+          if skillLine == 333 then return level end
+        end
+      end
+    end
+    if GetNumSkillLines and GetSkillLineInfo then
+      local want = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(7411)) or (GetSpellInfo and GetSpellInfo(7411)) or "Enchanting"
+      for i = 1, GetNumSkillLines() do
+        local name, header, _, level = GetSkillLineInfo(i)
+        if not header and name == want then return level end
+      end
+    end
+    return nil
+  end)
+  return ok and rank or nil
 end
 
 local function disenchantSpellName()
@@ -719,7 +827,8 @@ local function refresh()
   local left, right = View.footer(engine, ui.sessionFrom, db.count, ui.base)
   ui.footLeft:SetText(left .. "    " .. paint(View.GREY, right))
   ui.footRight:SetText(paint(View.GREY, (more > 0 and (more .. " more below.   ") or "") ..
-    "Blizzard API prices, " .. (FlippyData.made or "?"):sub(1, 16):gsub("T", " ")))
+    (houses.current and houses.current.label or "?") .. " prices, " .. (FlippyData.made or "?"):sub(1, 10) ..
+    ((houses.matched or houses.manual or #houses.list < 2) and "" or ", checking your house")))
 end
 
 local function safeRefresh()
@@ -1109,11 +1218,13 @@ statsLines = function()
   end
   add("rate: session %s | 1h %s | 24h %s | all %s", fmtRate(g.session), fmtRate(g.h1), fmtRate(g.h24), fmtRate(g.all))
   local ds = engine.lastDeStats or engine.deStats
-  add("disenchant: %s (enchanting=%s, key=%s), %d done; last sweep: %d gear seen, %d warming cache, %d priced, %d queued",
-    deReady() and "ACTIVE" or "INACTIVE", tostring(hasDisenchant()),
+  add("disenchant: %s (spell=%s, skill=%s, key=%s), %d done; last sweep: %d gear seen, %d warming cache, %d priced, %d beyond your skill, %d queued",
+    deReady() and "ACTIVE" or "INACTIVE", tostring(hasDisenchant()), tostring(enchantingSkill() or "unknown"),
     tostring(GetBindingKey and GetBindingKey("CLICK FlippyDEButton:LeftButton") or "unbound"),
-    c.de_done or 0, ds and ds.seen or 0, ds and ds.cold or 0, ds and ds.priced or 0, ds and ds.queued or 0)
-  add("v3 quant: gap-sweep=%s, bid-snipe=%s (%d open / %s locked; %d placed, %d won, %d outbid)",
+    c.de_done or 0, ds and ds.seen or 0, ds and ds.cold or 0, ds and ds.priced or 0, ds and ds.skill or 0, ds and ds.queued or 0)
+  add("prices: %s (%s), %s", houses.current and houses.current.label or "?", houses.matched and "matched to your house this session"
+    or (houses.manual and "set by hand" or "not matched yet"), housesLine())
+  add("extras: gap-sweep=%s, bids=%s (%d open / %s locked; %d placed, %d won, %d outbid)",
     engine.opts.wallReset and "ON" or "OFF", engine.opts.bidEnabled and "ON" or "OFF",
     engine:openBidsCount(time()), coins(engine:openBidsGold(time())),
     c.bid or 0, c.bid_won or 0, c.bid_outbid or 0)
@@ -1310,10 +1421,18 @@ loader:RegisterEvent("ADDON_LOADED")
 start = function(self)
   local who = UnitName("player") .. "-" .. GetRealmName()   -- one book per character
   db.books[who] = db.books[who] or {}
+  local house = findHouses()
+  if not house then
+    say("no prices for your auction house: Flippy_" .. tostring(houses.region or "EU") ..
+        " is missing or switched off in the AddOns list, or has no table for your faction yet")
+    return
+  end
+  useHouse(house)
   engine = Engine.new(tracedAPI, FlippyData.items,
     { money = GetMoney, clock = time, vendors = FlippyVendors and FlippyVendors.items, seen = db.seen,
-      sell = FlippyData.sell, pick = db.pick, watch = db.watch, margin = FlippyData.margin, novendor = FlippyData.novendor,
-      mats = FlippyData.mats, itemMeta = itemMeta, deReady = deReady,
+      sell = FlippyData.sell, pick = db.pick, watch = db.watch, novendor = FlippyData.novendor,
+      mats = FlippyData.mats, itemMeta = itemMeta, deReady = deReady, deSkill = enchantingSkill,
+      vendorLive = house.vendor, onSweep = onSweep, margin = house.margin or FlippyData.margin,
       playerName = function() return UnitName and UnitName("player") or nil end,
       sellPrice = function(id)                    -- the game's own vendor price, when it has the item cached
         local f = (C_Item and C_Item.GetItemInfo) or GetItemInfo
@@ -1439,7 +1558,8 @@ loader:SetScript("OnEvent", function(self, event, a, b)
       db.ui.hoursFixed = true
       if db.opts.duration == 2 or db.opts.duration == 3 then db.opts.duration = 3 elseif db.opts.duration == 1 then db.opts.duration = 2 end
     end
-    if not FlippyData or not FlippyData.items then say("Data.lua is missing: no prices, nothing to do") return end
+    db.houseFor = db.houseFor or {}                       -- [realm-faction] = { slug, at, manual }: the prices that fit
+    if not FlippyData then say("Data.lua is missing: nothing to do") return end
     -- the character's name: on a fresh login the game may not know it yet when addons load, and a book opened
     -- under a stand-in name is a new, empty one (seen 2026-11-21); then everything waits for PLAYER_LOGIN
     local name = UnitName and UnitName("player")
@@ -1727,10 +1847,10 @@ SlashCmdList["FLIPPY"] = function(msg)
     end
     if n == 0 then say("DE queue is empty") end
     local ds = engine.lastDeStats or engine.deStats
-    say(string.format("DE status: %s (enchanting=%s, key=%s) | last sweep: %d gear, %d warming cache, %d priced, %d queued",
-      deReady() and "ACTIVE" or "INACTIVE", tostring(hasDisenchant()),
+    say(string.format("disenchanting: %s (spell=%s, Enchanting skill=%s, key=%s) | last sweep: %d gear, %d warming cache, %d priced, %d beyond your skill, %d queued",
+      deReady() and "ACTIVE" or "INACTIVE", tostring(hasDisenchant()), tostring(enchantingSkill() or "unknown: no disenchant deals"),
       tostring(GetBindingKey and GetBindingKey("CLICK FlippyDEButton:LeftButton") or "unbound"),
-      ds and ds.seen or 0, ds and ds.cold or 0, ds and ds.priced or 0, ds and ds.queued or 0))
+      ds and ds.seen or 0, ds and ds.cold or 0, ds and ds.priced or 0, ds and ds.skill or 0, ds and ds.queued or 0))
   elseif cmd == "min" and tonumber(value) then
     db.opts.minProfit = math.floor(tonumber(value) * 100)
     engine.opts.minProfit = db.opts.minProfit
@@ -1802,6 +1922,22 @@ SlashCmdList["FLIPPY"] = function(msg)
       for k in pairs(FlippyData.items) do all = all + 1 if engine:watched(k) then on = on + 1 end end
       say(on .. " of " .. all .. " items in the deal search. The Watch tab lists them; /fp watch on|off <item>, /fp watch reset")
     end
+  elseif cmd == "prices" then
+    local pick
+    for _, h in ipairs(houses.list) do if value ~= "" and (h.slug == value or h.slug:find(value, 1, true)) then pick = h end end
+    if value == "auto" then
+      db.houseFor[houses.key], houses.manual, houses.matched = nil, nil, false
+      say("prices: Flippy matches them to your house again at the end of the next whole sweep")
+    elseif pick then
+      db.houseFor[houses.key] = { slug = pick.slug, at = time(), manual = true }
+      houses.manual = true
+      useHouse(pick)
+      engine:setData(pick.items, pick.mats, pick.margin, pick.vendor)
+      say("prices: " .. pick.label .. ", set by hand (/fp prices auto to let Flippy match them again)")
+    else
+      say("prices in use: " .. (houses.current and houses.current.label or "none") .. ". " .. housesLine())
+      say("/fp prices <name> to choose by hand (e.g. /fp prices pvp), /fp prices auto to let Flippy match")
+    end
   elseif cmd == "forget" and tonumber(value) then
     engine.book.stock[tonumber(value)] = nil      -- you used or sold it some other way: stop offering it
     say("item " .. value .. " is out of the book")
@@ -1815,7 +1951,7 @@ SlashCmdList["FLIPPY"] = function(msg)
     say("/fp min <silver>   |   /fp share <percent>   |   /fp daily <percent>   |   /fp hours 2|8|24")
     say("/fp de [on|off]   |   /fp bid [on|off]   |   /fp bids   |   /fp gapsweep [on|off]   |   /fp syncbags [all]")
     say("/fp add <item> <qty> <silver each>   |   /fp book   |   /fp forget <item id>   |   /fp watch on|off <item>   |   /fp reset")
-    say("/fp alert  preview the big-deal banner and sound")
+    say("/fp alert  preview the big-deal banner and sound   |   /fp prices  which house's prices are used")
     say("Bind keys or scroll wheel under Key Bindings > AddOns > Flippy. Every buy, post, cancel, or disenchant requires your own press.")
   end
 end

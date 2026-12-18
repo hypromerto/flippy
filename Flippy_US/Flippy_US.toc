@@ -1,0 +1,8 @@
+## Interface: 16002, 16001
+## Title: Flippy prices (US)
+## Notes: Auction house prices for Flippy on US houses, from official Blizzard Battle.net Game Data API snapshots. Loaded only when needed.
+## Version: 1.3.0
+## Dependencies: Flippy
+## LoadOnDemand: 1
+
+Data.lua

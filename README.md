@@ -12,12 +12,13 @@ Built for **World of Warcraft: Forever** with zero setup (no groups, no custom p
 - **Spots thin cheap stacks you can sweep:** Finds small underpriced commodity walls sitting below a deeper normal price wall, capped to a safe slice of daily volume so you aren't stuck holding bags.
 - **Deposit-safe cancelling and relisting:** Accounts for `2h / 8h / 24h` deposit costs and won't suggest cancelling single gear or recipes when the lost deposit would eat your profit.
 - **Isolated flip book and real Gold/Hour (`/fp gph`):** Only ever offers items Flippy tracked you buying (never posts your personal items, and never posts below cost on keybind), with realized net profit after the 5% AH cut and lost deposits.
-- **Built for WoW: Forever:** Lightweight pure Lua that doesn't lag the AH or break Blizzard's native `Open All Mail`, with support for Waylaid Crates, Forever Blueprints, live random-suffix gear disenchanting, short-time (`<30m`) bid-sniping, and profitable NPC vendor items.
+- **Prices for your own auction house:** one price table per house (EU and US, both factions, every ruleset), built from Blizzard's hourly auction data. Flippy loads only your region's and, after its first full scan, uses the table that matches your house (`/fp prices`).
+- **Built for WoW: Forever:** Lightweight pure Lua that leaves the default AH and mailbox windows alone, with support for Waylaid Crates, Forever Blueprints, live random-suffix gear disenchanting (only gear your Enchanting skill can take apart), short-time (`<30m`) bids, and profitable NPC vendor items.
 
 ![Flippy Profit Ledger and Gold/Hour](screenshots/2_ledger.png)
 
 ## Quick Start
-1. Install **Flippy** from CurseForge, or copy the `Flippy/` folder into `World of Warcraft\_forever_\Interface\AddOns\Flippy`.
+1. Install **Flippy** from CurseForge, or copy the `Flippy`, `Flippy_EU` and `Flippy_US` folders into `World of Warcraft\_forever_\Interface\AddOns\`. The last two hold the prices and load only when needed.
 2. Open the Auction House in any major city.
 3. Click **Settings** (or type `/fp settings`) and pick a preset: `Starter (<100g)`, `Recommended`, or `High Gold (500g+)`.
 4. *(Optional)* Bind keys under **Options -> Key Bindings -> AddOns -> Flippy** (`Buy`, `Post`, `Start/Stop`, `Cancel`, `Disenchant`).
@@ -37,11 +38,17 @@ Built for **World of Warcraft: Forever** with zero setup (no groups, no custom p
 - `/fp gapsweep [on|off]` - Commodity wall-sweep toggle
 - `/fp syncbags [all]` - Restore untracked AH items in bags into the Sell tab
 - `/fp watch on|off <item>` - Customize your watched item list
+- `/fp prices [name|auto]` - Which house's prices are used; choose one by hand, or let Flippy match them again
 - `/fp reset` - Reset window position and scale
 
 ## Blizzard Terms of Use and Zero-Automation Policy
 - **Zero automation / zero botting:** Flippy never buys, posts, cancels, disenchants, moves your character, or loots mail on its own. Every protected action requires a direct manual click or keypress.
-- **Official Blizzard API pricing:** Bundled baseline `Data.lua` is derived strictly from official Blizzard Battle.net Game Data API Auction House snapshots, and Flippy continuously learns your own realm's live market floor as you scan.
+- **Data sources:** prices, sales estimates and enchanting material values come from Blizzard's Battle.net Game Data API auction snapshots, one table per auction house; Flippy also learns your own house's price levels as you scan. Which vendors sell what comes from ForeverDB.net (GPL-3.0), and from Classic's lists (cMaNGOS) where it has none.
+
+## Tests
+The engine runs outside the game against a stand-in auction house, and the window against hollow frames:
+`cd tests && npm ci && node run.js` (Node 20+). Every auction-house function and event Flippy uses is checked
+against WoW: Forever's own interface documentation.
 
 ## License
 MIT - see [LICENSE](LICENSE).
