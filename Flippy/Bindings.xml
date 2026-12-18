@@ -1,0 +1,17 @@
+<Bindings>
+  <Binding name="FLIPPY_BUY" header="FLIPPY" category="ADDONS">
+    Flippy_BuyTop()
+  </Binding>
+  <Binding name="FLIPPY_POST" category="ADDONS">
+    Flippy_PostTop()
+  </Binding>
+  <Binding name="FLIPPY_TOGGLE" category="ADDONS">
+    Flippy_Toggle()
+  </Binding>
+  <Binding name="FLIPPY_CANCEL" category="ADDONS">
+    Flippy_CancelTop()
+  </Binding>
+  <Binding name="CLICK FlippyDEButton:LeftButton" category="ADDONS">
+    -- Disenchant next bought DE item (1 keypress = 1 cast)
+  </Binding>
+</Bindings>

@@ -1,0 +1,13 @@
+## Interface: 16002, 16001
+## Title: Flippy
+## Notes: Adapts to live Auction House listings to find safe flips, relists above cost, spots cheap gear to disenchant, and tracks real Gold/Hour. 100% manual hardware input only.
+## Version: 1.2.1
+## X-Category: Auction & Economy
+## X-License: MIT
+## SavedVariables: FlippyDB
+
+Data.lua
+VendorData.lua
+Engine.lua
+View.lua
+UI.lua
