@@ -1831,4 +1831,29 @@ test("buying every unit listed is no deal until your own scans know the item's p
   eq(d and d.next, nil, "with nothing above it, as the Deals tab says")
 end)
 
+
+test("a deep pile of cheap units with only a few listed above is the market's own price, whatever the table says sells", function()
+  -- Rugged Armor Kit, 2026-12-18: the table said worth 61s32c and 1,382 sold a day; the house had 264 at 36-44 s
+  local KIT = { [15564] = { 5039, 6132, 88, 1382, "Rugged Armor Kit", 1, 0, 15 } }
+  local function look(levels)
+    local w = world(2000000)
+    local e = Real.new(w.api, KIT, w.env, { spendShare = 1 })
+    e:start(0)
+    w.commodity[15564] = levels
+    w.browse, w.full = { row(15564, levels[1].unitPrice) }, true
+    e:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)
+    e:onEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 15564, nil, 2)
+    return e
+  end
+  local kit = { level(3600, 26), level(3680, 18), level(3689, 64), level(3699, 105), level(3700, 7), level(3899, 24),
+                level(4400, 20), level(5397, 6), level(7845, 1) }
+  local e = look(kit)
+  check(e.dealByKey.c15564 == nil, "264 cheap kits under 7 dearer ones: no deal")
+  eq(e.watch[15564].v, "fell", "the price is the cheap one")
+  -- the same cheap pile under a deep wall at 54 s: somebody really did list under the market
+  kit[8] = level(5397, 300)
+  local e2 = look(kit)
+  check(e2.dealByKey.c15564 ~= nil, "under 300 listed at 54 s it is a deal")
+end)
+
 print("engine tests run: " .. ntests) return failures

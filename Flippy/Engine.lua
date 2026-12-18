@@ -855,6 +855,18 @@ function Engine:readCommodity(itemID, now, c)
     self:verdict(itemID, "alone", now)
     return
   end
+  -- what you would buy against what is listed at the price you would resell at: a deep pile of cheap units with only a
+  -- few listed above it is the market's own price, not a slip, however many sell a day by the table (Rugged Armor
+  -- Kit, 2026-12-18: 264 listed at 36-44 s, 7 above, the next at 54 s; the table said 1,382 sell a day)
+  if pick.next then
+    local depth, top = 0, floor(pick.next * 1.10)
+    for _, l in ipairs(allLevels) do if l[1] >= pick.next and l[1] <= top then depth = depth + l[2] end end
+    if depth < pick.qty then
+      self.env.log({ e = "fell", id = itemID, q = pick.qty, p = levels[1][1], above = depth })
+      self:verdict(itemID, "fell", now)
+      return
+    end
+  end
   local gap = (not poor and full and full.ok) and (full.paper - pick.paper) or 0
   self:addDeal({ kind = "commodity", key = "c" .. itemID, itemID = itemID, qty = pick.qty, total = pick.total,
                  unit = floor(pick.total / pick.qty), maxUnit = pick.top, worth = worth, profit = pick.profit, name = self:nameOf(itemID),
