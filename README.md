@@ -4,7 +4,7 @@
 
 Built for **World of Warcraft: Forever** with zero setup (no groups, no custom price strings, no AH lag) and **100% manual hardware input only**.
 
-![Flippy Deals Tab](screenshots/1_deals.png)
+![Flippy Deals tab in game](screenshots/1_deals.png)
 
 ## How Flippy Is Different
 - **Checks the next cheapest listing on the live AH:** Instead of flagging a fake "50% deal" off a stale historical average when someone dumps 500 cheap herbs, Flippy checks the live listings right above your buy so you don't buy into a crashed market.
@@ -15,7 +15,7 @@ Built for **World of Warcraft: Forever** with zero setup (no groups, no custom p
 - **Prices from your own TradeSkillMaster:** Flippy reads your house's prices and the region's real sales from TSM (free) when the auction house opens, takes the most cautious price of each item, and checks every deal against the live listings.
 - **Built for WoW: Forever:** Lightweight pure Lua that leaves the default AH and mailbox windows alone, with support for Waylaid Crates, Forever Blueprints, live random-suffix gear disenchanting (only gear your Enchanting skill can take apart), short-time (`<30m`) bids, and profitable NPC vendor items.
 
-![Flippy Profit Ledger and Gold/Hour](screenshots/2_ledger.png)
+![Flippy Ledger tab: the author's 25 days, +1,512 g after the auction cut](screenshots/2_ledger.png)
 
 ## Quick Start
 1. Install **TradeSkillMaster** (free) and its desktop app, and add your realm in the app so it downloads your auction house's prices. Flippy needs them.
@@ -25,7 +25,7 @@ Built for **World of Warcraft: Forever** with zero setup (no groups, no custom p
 5. *(Optional)* Bind keys under **Options -> Key Bindings -> AddOns -> Flippy** (`Buy`, `Post`, `Start/Stop`, `Cancel`, `Disenchant`).
 6. Click **Start**.
 
-![Flippy Settings and Presets](screenshots/3_settings.png)
+![Flippy Sold tab: each sale with its cost and profit](screenshots/3_sold.png)
 
 ## Slash Commands
 - `/fp settings` - Open settings and bankroll presets
