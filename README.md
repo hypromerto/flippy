@@ -48,7 +48,9 @@ Built for **World of Warcraft: Forever** with zero setup (no groups, no custom p
 ## Tests
 The engine runs outside the game against a stand-in auction house, and the window against hollow frames:
 `cd tests && npm ci && node run.js` (Node 20+). Every auction-house function and event Flippy uses is checked
-against WoW: Forever's own interface documentation.
+against WoW: Forever's own interface documentation. `node tools/render/render.cjs` draws the window without the game
+(the addon's own code against stand-in frames and a made-up auction house; a stand-in font, plain squares for icons)
+and photographs a few moments into `tools/render/out/`. It needs Playwright.
 
 ## License
 MIT - see [LICENSE](LICENSE).

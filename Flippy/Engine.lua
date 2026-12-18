@@ -389,7 +389,7 @@ function Engine:beginSweep(now)
   end
   self.roundStartedAt = now
   self.state, self.sweepStarted, self.rows, self.lastCount = "sweep", now, 0, -1
-  self.vseen, self.listedNow, self.wseen, self.deSeenSweep, self.sweepMin = {}, {}, {}, {}, {}
+  self.vseen, self.listedNow, self.wseen, self.deSeenSweep, self.sweepMin, self.sweepSame = {}, {}, {}, {}, {}, 0
   self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0, skill = 0 }
   self.pages, self.looksDone, self.looksTotal = 0, 0, 0       -- for the progress bar
   self.queue, self.seenThisSweep = {}, {}
@@ -511,6 +511,7 @@ function Engine:considerRow(row)
           local stillNoRoom = ((w.v == "fell" or w.v == "thin") and price >= w.vp and (row.totalQuantity or 0) >= floor((w.vq or 0) * 0.90))
           if same or stillNoRoom then
             self.unchanged = (self.unchanged or 0) + 1
+            self.sweepSame = (self.sweepSame or 0) + 1
             -- even if intact flipping is thin/fell, still check whether it is profitable to Disenchant
             self:considerDE(row)
             return
@@ -550,7 +551,7 @@ function Engine:onBrowse(rows, now, replace)
   if self.state ~= "sweep" then return end
   if replace then
     self.rows, self.queue, self.seenThisSweep, self.vseen, self.listedNow, self.wseen, self.deSeenSweep = 0, {}, {}, {}, {}, {}, {}
-    self.sweepMin = {}
+    self.sweepMin, self.sweepSame = {}, 0
     self.deStats = { seen = 0, cold = 0, priced = 0, queued = 0, skill = 0 }
   end
   for i = 1, #rows do self:considerRow(rows[i]) end
@@ -603,7 +604,7 @@ function Engine:finishSweep(now)
     return (a.gain or 0) > (b.gain or 0)
   end)
   for i = #self.queue, self.opts.perSweep + 1, -1 do self.queue[i] = nil end
-  self.round = { candidates = #self.queue, checked = 0, v = {} }          -- before your own goods join the queue
+  self.round = { candidates = #self.queue, checked = 0, v = {}, same = self.sweepSame or 0 }   -- before your own goods join the queue
   self:queueBook(now)
   self.lastPages = max(self.pages or 0, 1)
   self.looksDone, self.looksTotal = 0, #self.queue

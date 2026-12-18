@@ -1401,6 +1401,9 @@ test("what a round found is kept for the Deals tab: how many cheap listings were
   check(r ~= nil and e.round == nil, "the round is over and kept")
   eq(r.candidates, 3, "three cheap listings") eq(r.checked, 3, "all three checked")
   eq(r.v.fell, 1, "one whose price fell") eq(r.v.thin, 1, "one with no room under the next listing") eq(r.v.deal, 1, "one deal")
+  -- the next round: the herb and the sword are unchanged, so they are not looked at again, and the round says so
+  e:tick(60) sweep(w, e, { row(100, 300), row(300, 60), row(200, 3000) }, 60)
+  eq(e.lastRound.same, 2, "two cheap listings unchanged since their check") eq(e.lastRound.candidates, 1, "one looked at again")
 end)
 
 test("vendor buys of earlier versions, filled in from the log, are kept only while in the bags", function()

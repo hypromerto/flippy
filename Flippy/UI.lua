@@ -1464,6 +1464,7 @@ start = function(self)
       vendorPrices = db.vendorPrices, log = log, notify = notify, browseQuery = browseQuery(), book = db.books[who], bag = bag,
       books = db.books, who = who, backup = function(key, copy) db.bookBackup = db.bookBackup or {} db.bookBackup[key] = copy end,
       commoditySorts = sorts("Price"), itemSorts = sorts("Buyout", "Price"), ownedSorts = {} }, db.opts)
+  ns.engine = engine                                         -- for tools/render, which drives a made-up auction house
   if not deButton then
     local okBtn, btn = pcall(CreateFrame, "Button", "FlippyDEButton", UIParent, "SecureActionButtonTemplate")
     if okBtn and btn then

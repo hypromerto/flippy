@@ -544,7 +544,7 @@ function View.statusHere(engine, roundSeconds)
     end
     return paint(GREEN, "2/2 pricing your goods")
   end
-  return paint(GREEN, "round done") .. (roundSeconds and paint(GREY, string.format("  %d s a round", roundSeconds)) or "")
+  return paint(GREEN, "round done") .. (roundSeconds and paint(GREY, string.format("  %d s a round", math.floor(roundSeconds + 0.5))) or "")
 end
 
 -- what the last whole round found, for the Deals tab's line: how many cheap listings were checked and why those
@@ -559,9 +559,12 @@ function View.roundSummary(engine)
   if not r then
     return "First round: Flippy reads every listing on the auction house, then checks the cheap ones closely."
   end
-  local secs = string.format(" (%d s%s)", r.seconds or 0, r.cut and ", cut short" or "")
+  local secs = string.format(" (%d s%s)", math.floor((r.seconds or 0) + 0.5), r.cut and ", cut short" or "")
+  local same = (r.same or 0) > 0 and string.format("%d cheap %s unchanged since an earlier check", r.same,
+    r.same == 1 and "listing" or "listings") or nil
   if r.candidates == 0 then
-    return "Last round" .. secs .. ": nothing was listed under the price Flippy pays at most."
+    return "Last round" .. secs .. ": " .. (same and ("nothing new under the price Flippy pays at most; " .. same .. ".")
+      or "nothing was listed under the price Flippy pays at most.")
   end
   local deals = (r.v.deal or 0) + (r.v.poor or 0)
   local why = {}
@@ -571,7 +574,7 @@ function View.roundSummary(engine)
   for i = 1, math.min(3, #why) do parts[#parts + 1] = why[i][1] .. " " .. why[i][2] end
   local head = string.format("Last round%s: %d cheap %s checked, %d %s", secs, r.checked, r.checked == 1 and "listing" or "listings",
     deals, deals == 1 and "deal" or "deals")
-  return head .. (#parts > 0 and (". Not deals: " .. table.concat(parts, ", ") .. ".") or ".")
+  return head .. (same and (" (" .. same .. ")") or "") .. (#parts > 0 and (". Not deals: " .. table.concat(parts, ", ") .. ".") or ".")
 end
 
 -- settings shown in the panel: { key, label, text(value), step(value, direction) -> new value }
