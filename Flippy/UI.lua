@@ -245,6 +245,17 @@ local function loadPrices(region)
   for _, r in ipairs(region and { region } or { "EU", "US" }) do pcall(load, "Flippy_" .. r) end
 end
 
+-- the Vendor tab's values for a table that has none of its own (the one bundled in Data.lua): the vendor goods it
+-- prices among its items -> [id] = { worth, sale rate %, sold a day }
+local function vendorFromItems(items)
+  local out = {}
+  for id in pairs(FlippyVendors and FlippyVendors.items or {}) do
+    local d = items[id]
+    if d and (d[2] or 0) > 0 then out[id] = { d[2], d[3] or 0, d[4] or 0 } end
+  end
+  return out
+end
+
 -- your house's candidates: the tables of your region and faction (a table bundled in Data.lua itself, as before
 -- 1.3.0, counts when there is no other)
 local function findHouses()
@@ -263,7 +274,8 @@ local function findHouses()
   end
   if #list == 0 and FlippyData and FlippyData.items then
     list[1] = { slug = "bundled", label = FlippyData.house or "bundled prices", items = FlippyData.items,
-                mats = FlippyData.mats, margin = FlippyData.margin, made = FlippyData.made, n = 0 }
+                mats = FlippyData.mats, margin = FlippyData.margin, made = FlippyData.made, n = 0,
+                vendor = vendorFromItems(FlippyData.items) }
   end
   table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.slug < b.slug end)
   houses.list, houses.region, houses.faction = list, region, faction
