@@ -1859,4 +1859,28 @@ test("a deep pile of cheap units with only a few listed above is the market's ow
   check(e2.dealByKey.c15564 ~= nil, "under 300 listed at 54 s it is a deal")
 end)
 
+
+test("TSM's figures: the lowest price of every source counts, and its real sales decide what is in the table", function()
+  local items = { [15564] = { 5039, 6132, 88, 1382, "Rugged Armor Kit", 1, 0, 15 },
+                  [250945] = { 3321, 4196, 43, 352, "Lesser Mender's Potion", 1, 0, 20 },
+                  [100] = { 400, 600, 60, 200, "Herb", 1, 0, 20 } }
+  -- what TSM said on 2026-12-18 for the house EU Normal Alliance
+  local tsm = { [15564] = { DBMarket = 4538, DBHistorical = 4046, DBRecent = 3495, DBRegionSaleAvg = 4711,
+                            ["1000*DBRegionSaleRate"] = 561, ["100*DBRegionSoldPerDay"] = 14726 },
+                [250945] = { DBMarket = 361, DBHistorical = 242, DBRecent = 399, DBRegionSaleAvg = 187,
+                             ["1000*DBRegionSaleRate"] = 65, ["100*DBRegionSoldPerDay"] = 247 } }
+  local out, info = Real.mergeTSM(items, function(src, id) return tsm[id] and tsm[id][src] end)
+  local kit = out[15564]
+  eq(kit and kit[2], 3495, "the kit: worth the lowest of every source, TSM's recent 34s95c, not our 61s32c")
+  eq(kit and kit[4], 147, "and TSM's 147 real sales a day, not our 1,382")
+  eq(kit and kit[3], 56, "sold 56% of the time") eq(kit and kit[8], 15, "a busy commodity: 15% margin")
+  eq(out[250945], nil, "the potion: 6.5% sell, 2.5 a day by TSM's real sales: out of the table")
+  eq(out[100] and out[100][2], 600, "an item TSM knows nothing of keeps our own figures")
+  eq(info.realm, 2, "house values for two items") eq(info.region, 2, "region values for two")
+  -- only region figures (no house data downloaded): the region's sale average still lowers worth
+  local regionOnly = Real.mergeTSM({ [15564] = items[15564] }, function(src, id)
+    return (src == "DBRegionSaleAvg" and 4711) or (src == "100*DBRegionSoldPerDay" and 14726) or nil end)
+  eq(regionOnly[15564][2], 4711, "region only: worth the region's real sale average, under our 61s32c")
+end)
+
 print("engine tests run: " .. ntests) return failures

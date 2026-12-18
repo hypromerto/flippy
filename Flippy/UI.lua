@@ -289,9 +289,27 @@ local function findHouses()
 end
 
 -- the prices the rest of the window reads (FlippyData.items and friends) follow the chosen house
+-- TradeSkillMaster's figures, when the player has it and its prices have loaded (asked once, at the auction house)
+local function tsmAsk()
+  if not (TSM_API and TSM_API.GetCustomPriceValue) then return nil end
+  return function(source, id)
+    local ok, v = pcall(TSM_API.GetCustomPriceValue, source, "i:" .. id)
+    return ok and type(v) == "number" and v or nil
+  end
+end
+
+-- the prices the rest of the window reads (FlippyData.items and friends) follow the chosen house; with TSM's figures
+-- folded in once they are there (Engine.mergeTSM), and the scan given the same table
 local function useHouse(h)
   houses.current = h
-  FlippyData.items, FlippyData.mats, FlippyData.house, FlippyData.made = h.items, h.mats, h.label, h.made or FlippyData.made
+  if houses.tsmReady and not h.merged then
+    local ask = tsmAsk()
+    if ask then h.merged, h.tsm = Engine.mergeTSM(h.items, ask) end
+  end
+  local items = h.merged or h.items
+  FlippyData.items, FlippyData.mats, FlippyData.house, FlippyData.made = items, h.mats, h.label, h.made or FlippyData.made
+  houses.tsm = h.tsm
+  if engine then engine:setData(items, h.mats, h.margin, h.vendor) end
 end
 
 -- after a whole sweep of your house: does another candidate's table fit it clearly better? -> true when switched
@@ -304,8 +322,10 @@ local function housesLine()
   end
   local where = houses.region and (houses.region .. " (from " .. tostring(houses.regionHow) .. ")")
     or ("not known (" .. tostring(houses.regionHow) .. "): both regions loaded")
+  local tsm = houses.tsm and string.format(" TSM: figures for %d items, your house's for %d.", houses.tsm.region, houses.tsm.realm)
+    or (TSM_API and " TSM: found; its prices are folded in when you open the auction house." or " TSM: not installed.")
   return "Region " .. where .. ". " .. (#parts > 0 and ("Tables for your region and faction: " .. table.concat(parts, ", "))
-    or "No tables for your region and faction.")
+    or "No tables for your region and faction.") .. tsm
 end
 
 local function onSweep(seen)
@@ -318,7 +338,6 @@ local function onSweep(seen)
   db.houseFor[houses.key] = { slug = best.slug, at = time() }
   if best == cur then return false end
   useHouse(best)
-  engine:setData(best.items, best.mats, best.margin, best.vendor)
   say("prices: your auction house matches " .. best.label .. " best; its prices are used from now on (/fp prices)")
   return true
 end
@@ -851,7 +870,8 @@ local function refresh()
   ui.footRight:SetText(paint(View.GREY, ((more > 0 or scrolled) and string.format("%s%s, %s to scroll.   ",
       more > 0 and (more .. " more below") or "top hidden", (more > 0 and scrolled) and " (and above)" or "",
       wheelActs and "Shift+wheel" or "wheel") or "") ..
-    (houses.current and houses.current.label or "?") .. " prices, " .. (FlippyData.made or "?"):sub(1, 10) ..
+    ((houses.tsm and houses.tsm.region > 0) and "TSM and " or "") .. (houses.current and houses.current.label or "?") ..
+    " prices, " .. (FlippyData.made or "?"):sub(1, 10) ..
     ((houses.matched or houses.manual or #houses.list < 2) and "" or ", checking your house")))
 end
 
@@ -1695,6 +1715,12 @@ loader:SetScript("OnEvent", function(self, event, a, b)
   if engine.state == "sweep" and PAGING[event] then sweepNoise = sweepNoise + 1 else note(event .. describe(a)) end
   if event == "AUCTION_HOUSE_SHOW" then
     ui.atAH = true
+    if not houses.tsmReady and tsmAsk() and houses.current then         -- TSM's prices are loaded by now: fold them in
+      houses.tsmReady = true
+      useHouse(houses.current)
+      local t = houses.tsm
+      if t then say(string.format("prices: TSM's figures for %d items (your house's for %d), the lowest price of every source counts", t.region, t.realm)) end
+    end
     if not db.ui.houseByHand then
       local z = (GetZoneText and GetZoneText() or "") .. "|" .. (GetSubZoneText and GetSubZoneText() or "") ..
                 "|" .. (GetMinimapZoneText and GetMinimapZoneText() or "")
@@ -1951,7 +1977,6 @@ SlashCmdList["FLIPPY"] = function(msg)
       db.houseFor[houses.key] = { slug = pick.slug, at = time(), manual = true }
       houses.manual = true
       useHouse(pick)
-      engine:setData(pick.items, pick.mats, pick.margin, pick.vendor)
       say("prices: " .. pick.label .. ", set by hand (/fp prices auto to let Flippy match them again)")
     else
       say("prices in use: " .. (houses.current and houses.current.label or "none") .. ". " .. housesLine())

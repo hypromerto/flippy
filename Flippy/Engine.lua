@@ -189,6 +189,41 @@ function Engine.matchHouse(seen, candidates, minItems)
   return best, scores, counts
 end
 
+-- the price table with TradeSkillMaster's figures, when the player has it: worth is the LOWEST of every view known
+-- (your house's market, historical and recent values from TSM, the region's real sale average, and our own table's
+-- worth), and sale rate and sales a day come from TSM's real recorded sales when it has them. Then the item is
+-- sorted as the tables of November sorted it: a busy commodity at a 15% margin, a liquid item at 20%, a dear slow one
+-- at 30%, a slower seller switched off, anything else left out. Pure, for tests: `ask(source, itemID)` -> number or nil.
+-- -> the new table, and { realm = items with house values, region = items with region values }
+function Engine.mergeTSM(items, ask)
+  local out, info = {}, { realm = 0, region = 0 }
+  for id, d in pairs(items) do
+    local mv, hist, recent = ask("DBMarket", id), ask("DBHistorical", id), ask("DBRecent", id)
+    local saleAvg, rate1000, sold100 = ask("DBRegionSaleAvg", id), ask("1000*DBRegionSaleRate", id), ask("100*DBRegionSoldPerDay", id)
+    if mv or hist or recent then info.realm = info.realm + 1 end
+    if saleAvg or sold100 then info.region = info.region + 1 end
+    local worth = d[2] or 0
+    for _, v in ipairs({ mv or 0, hist or 0, recent or 0, saleAvg or 0 }) do
+      if v > 0 and (worth <= 0 or v < worth) then worth = v end
+    end
+    local rate = rate1000 and rate1000 / 1000 or (d[3] or 0) / 100
+    local sold = sold100 and sold100 / 100 or (d[4] or 0)
+    local margin, liquid
+    if d[6] == 1 and worth >= 200 and rate >= 0.55 and sold >= 80 then liquid, margin = true, 15
+    elseif rate >= 0.35 and sold >= 10 then liquid, margin = true, 20
+    elseif worth >= 10000 and rate >= 0.30 and sold >= 4 then liquid, margin = true, 20
+    elseif worth >= 50000 and rate >= 0.30 and sold >= 2 then liquid, margin = true, 20
+    elseif worth >= 200000 and rate >= 0.15 and sold >= 0.8 and worth * sold >= 500000 then liquid, margin = true, 30 end
+    local slower = not liquid and rate >= 0.25 and sold >= 5
+    if (liquid or slower) and worth >= 50 then
+      margin = margin or 20
+      out[id] = { floor(worth * 0.95 / (1 + margin / 100)), floor(worth), floor(rate * 100 + 0.5), max(1, floor(sold + 0.5)),
+                  d[5], d[6], liquid and 0 or 1, margin }
+    end
+  end
+  return out, info
+end
+
 -- the Enchanting skill a disenchant of gear of this item level needs: 1 up to level 20, then 25 more for every
 -- 5 levels (ASSUMED from Classic's tables: 21-25 -> 25, 26-30 -> 50, ..., 56-60 -> 200, 61-65 -> 225)
 function Engine.deSkillNeeded(itemLevel)

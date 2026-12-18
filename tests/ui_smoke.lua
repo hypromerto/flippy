@@ -454,4 +454,19 @@ SlashCmdList["FLIPPY"]("prices normal-alliance")
 check(FlippyDB.houseFor["Normal-Alliance"] and FlippyDB.houseFor["Normal-Alliance"].manual, "chosen by hand, and remembered")
 SlashCmdList["FLIPPY"]("prices auto")
 check(FlippyDB.houseFor["Normal-Alliance"] == nil, "auto: matched again")
+-- TSM installed: its figures are folded in the next time the auction house opens, and the window says so
+TSM_API = { GetCustomPriceValue = function(source, item)
+  if item ~= "i:100" then return nil end
+  return ({ DBMarket = 520, DBRecent = 500, DBHistorical = 540, DBRegionSaleAvg = 510, ["1000*DBRegionSaleRate"] = 600,
+            ["100*DBRegionSoldPerDay"] = 18000 })[source]
+end }
+for i = #printed, 1, -1 do printed[i] = nil end
+fire("AUCTION_HOUSE_SHOW")
+draw()
+check(table.concat(printed, "\n"):find("TSM's figures for 1 items", 1, true), "opening the auction house folds TSM in, once, and says so")
+check(FlippyData.items[100] and FlippyData.items[100][2] == 500, "the herb's worth is now the lowest source, TSM's recent 5 s")
+check(shown("TSM and EU Normal Alliance prices"), "the footer names both sources")
+for i = #printed, 1, -1 do printed[i] = nil end
+SlashCmdList["FLIPPY"]("prices")
+check(table.concat(printed, "\n"):find("TSM: figures for 1 items, your house's for 1.", 1, true), "/fp prices says what TSM gave")
 return failures
