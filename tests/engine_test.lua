@@ -219,7 +219,7 @@ test("single items: the cheapest buyable one, never your own, never odd variants
   e:start(0)
   w.items[200] = { auction(1, 2000, { containsOwnerItem = true }), auction(2, 2500, { containsAccountItem = true }),
                    auction(3, 0), auction(4, 3000), auction(5, 6000) }
-  w.items[400] = { auction(9, 1000) }
+  w.items[400] = { auction(9, 1000), auction(98, 6000) }
   local variant = row(400, 1000)
   variant.itemKey.itemSuffix = 7                                              -- "of the Bear": worth unknown
   sweep(w, e, { row(200, 2000), variant, row(100, 300, { containsOwnerItem = true }) }, 5)
@@ -247,8 +247,8 @@ test("nothing is bought unless you click", function()
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
-  w.commodity[100] = { level(300, 5) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
+  w.commodity[100] = { level(300, 5), level(900, 50) }
   for n = 1, 5 do                                                             -- five sweeps and their rests
     sweep(w, e, { row(200, 3000), row(100, 300) }, n * 10)
     e:tick(n * 10 + 4)
@@ -264,7 +264,7 @@ test("buying a single item", function()
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
   sweep(w, e, { row(200, 3000) }, 5)
   local d = e:deals()[1]
   w.click = true
@@ -283,7 +283,7 @@ test("buying pooled goods: confirmed only at the quoted price we agreed to", fun
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.commodity[100] = { level(300, 5) }
+  w.commodity[100] = { level(300, 5), level(900, 50) }
   sweep(w, e, { row(100, 300) }, 5)
   local d = e:deals()[1]
   w.click = true e:buy(d, 6) w.click = false
@@ -298,7 +298,7 @@ test("buying pooled goods: confirmed only at the quoted price we agreed to", fun
   local w2 = world()
   local e2 = Engine.new(w2.api, DATA, w2.env)
   e2:start(0)
-  w2.commodity[100] = { level(300, 5) }
+  w2.commodity[100] = { level(300, 5), level(900, 50) }
   sweep(w2, e2, { row(100, 300) }, 5)
   w2.click = true e2:buy(e2:deals()[1], 6) w2.click = false
   e2:onEvent("COMMODITY_PRICE_UPDATED", 420, 2100, 7)                         -- somebody was faster: the quote is dearer
@@ -311,7 +311,7 @@ test("a deal somebody else took is noted with how long it lived", function()
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
   sweep(w, e, { row(200, 3000) }, 5)
   e:tick(20)                                                                   -- rest over: next sweep starts
   eq(e.state, "sweep", "second sweep under way")
@@ -324,7 +324,7 @@ test("a deal somebody else took is noted with how long it lived", function()
   local w2 = world()
   local e2 = Engine.new(w2.api, DATA, w2.env)
   e2:start(0)
-  w2.items[200] = { auction(4, 3000) }
+  w2.items[200] = { auction(4, 3000), auction(99, 9000) }
   sweep(w2, e2, { row(200, 3000) }, 5)
   e2:tick(20) sweep(w2, e2, { row(200, 3000) }, 30)                             -- still there at 30
   e2:tick(40) sweep(w2, e2, { row(200, 7000) }, 50)                             -- gone at 50
@@ -346,7 +346,7 @@ test("silence from the game does not stall the scan, and stop means stop", funct
   eq(e.current.itemID, 200, "first search out")
   e:tick(3) eq(e.current.itemID, 200, "still waiting inside the time limit")
   e:tick(8) eq(e.current.itemID, 400, "moved on after the time limit")
-  w.items[400] = { auction(9, 1000) }
+  w.items[400] = { auction(9, 1000), auction(98, 6000) }
   e:onEvent("ITEM_SEARCH_RESULTS_UPDATED", e.current.itemKey, nil, 9)
   w.click = true e:buy(e:deals()[1], 10) w.click = false
   e:tick(25)
@@ -859,8 +859,8 @@ test("a new single-item deal holds the scan for one press, which buys at once", 
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
-  w.commodity[100] = { level(300, 5) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
+  w.commodity[100] = { level(300, 5), level(900, 50) }
   w.browse, w.full = { row(200, 3000), row(100, 300) }, true
   e:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)
   e:onEvent("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 200 }, nil, 2)
@@ -875,14 +875,14 @@ test("a new single-item deal holds the scan for one press, which buys at once", 
   local w2 = world()
   local e2 = Engine.new(w2.api, DATA, w2.env)
   e2:start(0)
-  w2.items[200] = { auction(4, 3000) }
+  w2.items[200] = { auction(4, 3000), auction(99, 9000) }
   w2.browse, w2.full = { row(200, 3000), row(100, 300) }, true
   e2:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)
   e2:onEvent("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 200 }, nil, 2)
   e2:tick(5) eq(e2.state, "hold", "still holding inside its time")
   e2:tick(10.5) eq(e2.current and e2.current.itemID, 100, "nobody pressed: the scan goes on")
   w2.browse = { row(200, 3000) }
-  e2:tick(30) w2.items[200] = { auction(4, 3000) }
+  e2:tick(30) w2.items[200] = { auction(4, 3000), auction(99, 9000) }
   sweep(w2, e2, { row(200, 3000) }, 40)
   eq(w2.logged("deal"), 1, "the same deal seen again")
   check(e2.state ~= "hold", "does not hold the scan a second time")
@@ -892,8 +892,8 @@ test("a deal from an older search is checked by the first press and bought by th
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
-  w.items[400] = { auction(9, 1000) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
+  w.items[400] = { auction(9, 1000), auction(98, 6000) }
   sweep(w, e, { row(200, 3000), row(400, 1000) }, 5)                         -- the ring was searched last
   local sword = e.dealByKey.i4
   check(not e:ready(sword, 6), "the sword is not in the game's latest search")
@@ -910,8 +910,8 @@ test("a deal from an older search is checked by the first press and bought by th
   local w2 = world()
   local e2 = Engine.new(w2.api, DATA, w2.env)
   e2:start(0)
-  w2.items[200] = { auction(4, 3000) }
-  w2.items[400] = { auction(9, 1000) }
+  w2.items[200] = { auction(4, 3000), auction(99, 9000) }
+  w2.items[400] = { auction(9, 1000), auction(98, 6000) }
   sweep(w2, e2, { row(200, 3000), row(400, 1000) }, 5)
   w2.click = true e2:buy(e2.dealByKey.i4, 6) w2.click = false
   w2.items[200] = { auction(5, 7000) }                                         -- somebody bought it meanwhile
@@ -925,7 +925,7 @@ test("the game's database error keeps the deal and makes the next press check it
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
   w.browse, w.full = { row(200, 3000) }, true
   e:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)
   e:onEvent("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 200 }, nil, 2)
@@ -945,7 +945,7 @@ test("a purchase is counted as bought when the gold left, whatever error the gam
   local w = world(100000)
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
-  w.items[200] = { auction(4, 3000) }
+  w.items[200] = { auction(4, 3000), auction(99, 9000) }
   w.browse, w.full = { row(200, 3000) }, true
   e:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)
   e:onEvent("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 200 }, nil, 2)
@@ -959,7 +959,7 @@ test("a purchase is counted as bought when the gold left, whatever error the gam
   local w2 = world()
   local e2 = Engine.new(w2.api, DATA, w2.env)
   e2:start(0)
-  w2.items[200] = { auction(4, 3000) }
+  w2.items[200] = { auction(4, 3000), auction(99, 9000) }
   w2.browse, w2.full = { row(200, 3000) }, true
   e2:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)
   e2:onEvent("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 200 }, nil, 2)
@@ -1365,25 +1365,42 @@ test("the deposit you can expect to lose is taken off a deal", function()
   eq(d and d.paper, math.floor(8000 * 0.95) - 3000 - math.floor(dep * (1 - 0.50)), "a 50% sale rate: half the deposit expected lost")
 end)
 
-test("the progress bar follows the work: the sweep's pages, then the close looks", function()
+test("one progress bar for the whole round: the sweep's part, then the close looks, never running back", function()
   local w = world()
   local e = Engine.new(w.api, DATA, w.env)
   e:start(0)
   w.browse = { row(999, 5) }
   e:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", nil, nil, 1)           -- page 1, asks for more
-  local p1, t1 = e:progress(1)
-  check(t1:find("sweep 1/40", 1, true), "during the first sweep: pages against 40: " .. t1)
+  local p1, phase1, done1, total1 = e:progress(1)
+  eq(phase1, "sweep", "first the sweep") eq(done1, 1, "one page") eq(total1, nil, "no earlier sweep: no total yet")
+  check(p1 > 0 and p1 < 0.5, "no round yet to say how long a sweep takes: the sweep fills half the bar at most")
   w.full = true
   w.items[200] = { auction(4, 3000), auction(5, 9000) }
   w.items[400] = { auction(9, 3000), auction(10, 5000) }
   e:onEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", { row(200, 3000), row(400, 3000) }, nil, 2)
-  local p2, t2 = e:progress(2)
-  check(t2:find("looks 1/2", 1, true), "then the close looks: " .. t2)
+  local p2, phase2, done2, total2 = e:progress(2)
+  eq(phase2, "check", "then the close looks") eq(done2, 1, "the first") eq(total2, 2, "of two")
+  check(p2 >= 0.5 and p2 > p1, "and the bar goes on from where the sweep left it: " .. p2)
+  eq(e.round.candidates, 2, "two cheap listings found by the sweep")
   e:onEvent("ITEM_SEARCH_RESULTS_UPDATED", { itemID = e.current.itemID }, nil, 3)
   if e.state == "hold" then e.hold.untilT = -1 e:tick(3) end
-  local p3, t3 = e:progress(3)
-  check(t3:find("looks 2/2", 1, true) or e.state == "wait", "one look further: " .. t3)
+  local p3 = e:progress(3)
+  check(p3 >= p2, "one look further, never back")
   eq(e.lastPages, 1, "the sweep took one page more than the first")
+end)
+
+test("what a round found is kept for the Deals tab: how many cheap listings were checked, and why the others were no deals", function()
+  local w = world(1000000)
+  local e = Engine.new(w.api, DATA, w.env)
+  e:start(0)
+  w.commodity[100] = { level(300, 150), level(700, 50) }                    -- the herb's whole price fell
+  w.commodity[300] = { level(60, 5), level(140, 40) }                       -- the cloth: a deal
+  w.items[200] = { auction(4, 3000), auction(5, 3100) }                     -- the sword: next listing too close
+  sweep(w, e, { row(100, 300), row(300, 60), row(200, 3000) }, 5)
+  local r = e.lastRound
+  check(r ~= nil and e.round == nil, "the round is over and kept")
+  eq(r.candidates, 3, "three cheap listings") eq(r.checked, 3, "all three checked")
+  eq(r.v.fell, 1, "one whose price fell") eq(r.v.thin, 1, "one with no room under the next listing") eq(r.v.deal, 1, "one deal")
 end)
 
 test("vendor buys of earlier versions, filled in from the log, are kept only while in the bags", function()
@@ -1789,6 +1806,29 @@ test("disenchanting: only gear your Enchanting skill can take apart, and none wh
   eq(queued(58), 1, "at 225 it is")
   skill = nil
   eq(queued(58), 0, "skill unknown: nothing offered")
+end)
+
+
+test("buying every unit listed is no deal until your own scans know the item's price: no listing above to check", function()
+  -- the Lesser Mender's Potion case: 38 listed in all, every one cheap against the table's worth
+  local w = world(1000000)
+  local e = Engine.new(w.api, DATA, w.env, { dailyShare = 0.5 })               -- room to take all 38
+  e:start(0)
+  w.commodity[100] = { level(50, 38) }
+  sweep(w, e, { row(100, 50) }, 5)
+  check(e.dealByKey.c100 == nil, "the whole supply at 50 against a worth of 600: no deal")
+  eq(e.watch[100].v, "alone", "the Watch tab says why") eq(w.logged("alone"), 1, "and the log")
+  -- the only single item listed, the same
+  w.items[200] = { auction(4, 3000) }
+  e:tick(700) sweep(w, e, { row(200, 3000) }, 700)
+  check(e.dealByKey.i4 == nil, "the only sword listed: no deal either")
+  -- once your sweeps have a level of their own for the item (the median of its hourly cheapest listings), it vouches
+  e.watch[100].lv, e.watch[100].vt = 580, nil
+  e:tick(1400) sweep(w, e, { row(100, 49) }, 1400)
+  local d = e.dealByKey.c100
+  check(d ~= nil and d.qty == 38, "your house's own level backs the price: a deal for all 38")
+  eq(d and d.worth, 580, "resold at your house's level, under the table's 600")
+  eq(d and d.next, nil, "with nothing above it, as the Deals tab says")
 end)
 
 print("engine tests run: " .. ntests) return failures

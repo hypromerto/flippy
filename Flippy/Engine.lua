@@ -31,7 +31,7 @@ ns.Engine = Engine
 
 local floor, min, max = math.floor, math.min, math.max
 local OPEN = { up = true, ended = true }                       -- auctions not yet accounted for
-local SAME = { fell = true, thin = true, small = true }        -- what an unchanged listing would show again
+local SAME = { fell = true, thin = true, small = true, alone = true }   -- what an unchanged listing would show again
 local HOURS = { 2, 8, 24 }                                     -- listing lengths, by the game's duration number
 Engine.HOURS = HOURS
 
@@ -603,24 +603,45 @@ function Engine:finishSweep(now)
     return (a.gain or 0) > (b.gain or 0)
   end)
   for i = #self.queue, self.opts.perSweep + 1, -1 do self.queue[i] = nil end
+  self.round = { candidates = #self.queue, checked = 0, v = {} }          -- before your own goods join the queue
   self:queueBook(now)
   self.lastPages = max(self.pages or 0, 1)
   self.looksDone, self.looksTotal = 0, #self.queue
   self:nextSearch(now)
 end
 
--- how far this round is, 0 to 1, and what it is doing: the sweep's pages against the last sweep's, then the
--- close looks done against those queued, then the rest
+-- how far this round is, 0 to 1, as one bar for the whole round: the sweep fills the part of it the last round's
+-- sweep took, the close looks the rest, so the bar never runs back when the sweep ends.
+-- -> part, phase ("sweep" | "check" | "rest" | ""), done, total (pages of the sweep, or close looks of the round)
 function Engine:progress(now)
   if not self.running then return 0, "" end
+  local split = 0.5
+  if self.lastSweepSeconds and self.lastRoundSeconds and self.lastRoundSeconds > 0 then
+    split = min(0.9, max(0.2, self.lastSweepSeconds / self.lastRoundSeconds))
+  end
   if self.state == "sweep" then
-    return min(0.98, (self.pages or 0) / max(self.lastPages or 40, 1)), string.format("sweep %d/%d", self.pages or 0, self.lastPages or 40)
+    local pages = self.pages or 0
+    return split * min(0.98, pages / max(self.lastPages or 40, pages + 1, 1)), "sweep", pages, self.lastPages
   elseif self.state == "wait" then
-    return 1, ""
+    return 1, "rest"
   end
   local total = max(self.looksTotal or 0, (self.looksDone or 0) + #self.queue)
-  if total == 0 then return 1, "" end
-  return min(1, (self.looksDone or 0) / total), string.format("looks %d/%d", self.looksDone or 0, total)
+  if total == 0 then return 1, "rest" end
+  return split + (1 - split) * min(1, (self.looksDone or 0) / total), "check", self.looksDone or 0, total
+end
+
+-- the round under way and the last one finished: how many cheap listings the sweep found, how many were looked at
+-- closely, and what each look found (View.roundSummary words it)
+function Engine:tally(kind)
+  local r = self.round
+  if r then r.v[kind] = (r.v[kind] or 0) + 1 end
+end
+
+function Engine:endRound(now, cut)
+  local r = self.round
+  if not r then return end
+  r.seconds, r.cut = now - (self.roundStartedAt or now), cut
+  self.lastRound, self.round = r, nil
 end
 
 -- ---------------------------------------------------------------- the close look: one item's listings
@@ -631,6 +652,7 @@ function Engine:nextSearch(now)
   local c = table.remove(self.queue, 1)
   if c then self.looksDone = (self.looksDone or 0) + 1 end
   if not c then
+    self:endRound(now)
     self.state, self.nextSweepAt = "wait", now + self.opts.pause
     return
   end
@@ -769,6 +791,7 @@ function Engine:readCommodity(itemID, now, c)
     local w = self.watch[itemID]
     if not w then w = {} self.watch[itemID] = w end
     w.gp, w.gt = c.minPrice, self:epoch(now)
+    self:tally("nogap")
     return nil
   end
 
@@ -822,6 +845,15 @@ function Engine:readCommodity(itemID, now, c)
       end
       return
     end
+  end
+  -- you would buy every unit listed: no listing above says what it resells for, and the table may be out of date
+  -- (a whole market of 38 potions at 5 s against a table's 42 s is more likely the price than a slip). Only your own
+  -- sweeps' level of the item, the median of its hourly cheapest listings, may vouch for the price; until there is one,
+  -- no deal
+  if not pick.next and not (self.watch[itemID] and self.watch[itemID].lv) then
+    self.env.log({ e = "alone", id = itemID, q = pick.qty, p = levels[1][1] })
+    self:verdict(itemID, "alone", now)
+    return
   end
   local gap = (not poor and full and full.ok) and (full.paper - pick.paper) or 0
   self:addDeal({ kind = "commodity", key = "c" .. itemID, itemID = itemID, qty = pick.qty, total = pick.total,
@@ -926,6 +958,11 @@ function Engine:readItem(itemKey, now)
     local bdeal = tryBidSnipe()
     if bdeal then return bdeal end
     self:verdict(itemID, "small", now) return
+  end
+  if not nextPrice and not (self.watch[itemID] and self.watch[itemID].lv) then    -- the only one listed: see readCommodity
+    self.env.log({ e = "alone", id = itemID, q = 1, p = price })
+    self:verdict(itemID, "alone", now)
+    return
   end
   local minM = self:itemMinMargin(itemID)
   if paper < max(o.minProfit, minM * price) then        -- the next listing is too close: no room to resell
@@ -2084,6 +2121,7 @@ end
 
 -- what a close look found: deal, poor (a deal beyond your purse), thin, fell, enough, small, empty
 function Engine:verdict(id, r, now)
+  self:tally(r)
   local w = self.watch[id]
   if not w then w = {} self.watch[id] = w end
   w.v, w.vt = r, self:epoch(now)
@@ -2566,6 +2604,7 @@ function Engine:onResults(itemID, kind, now)
     self:readSell(c, now)
   elseif c.de then
     found = self:readDE(c.itemKey, c, now)
+    self:tally(found and "deal" or "other")
   elseif c.vend then
     found = self:readVendor(itemID, kind, c, now)
   else
@@ -2573,6 +2612,7 @@ function Engine:onResults(itemID, kind, now)
     if kind == "commodity" then found = self:readCommodity(itemID, now, c) else found = self:readItem(c.itemKey, now) end
     self.reading = nil
   end
+  if isCurrent and self.round and not c.arm and not c.sell then self.round.checked = self.round.checked + 1 end
   if not isCurrent then return end
   local at = self.opts.alertAt or 0
   local actionable = found and found.kind == "item" and not found.poor and not found.vendor and (at == 0 or (found.paper or 0) >= at)
@@ -2621,6 +2661,7 @@ function Engine:tick(now)
     local c = self.current
     self.awaitSent = nil
     self.env.log({ e = "ignored", id = c.itemID, hold = c.afterHold or nil })
+    self:endRound(now, true)
     self.streak, self.current, self.queue, self.asked = 0, nil, {}, {}
     self.state, self.nextSweepAt = "wait", now
   elseif (self.state == "search" or self.state == "arm") and self.current and now - self.current.startedAt > self:waitLimit() then
@@ -2633,11 +2674,13 @@ function Engine:tick(now)
       local ok2, n2 = pcall(api.GetNumItemSearchResults, c.itemKey)
       have = (ok1 and n1 or 0) + (ok2 and n2 or 0)
       self.env.log({ e = "timeout", id = c.itemID, sent = c.sentAt and 1 or 0, have = have })
+      if not c.sell and not c.arm then self:tally("timeout") end
     end
     self.pending = nil
     self.streak = (self.streak or 0) + 1
     if self.state == "search" and self.running and self.streak >= self.opts.stallAfter then
       self.env.log({ e = "stalled", n = self.streak })
+      self:endRound(now, true)
       self.streak, self.current, self.queue = 0, nil, {}
       self.state, self.nextSweepAt = "wait", now + self.opts.stallPause
       return

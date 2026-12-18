@@ -724,12 +724,11 @@ local function refresh()
     (coming.comingN > 0 and paint(View.GREY, "  + " .. coins(coming.coming) .. " on its way") or "") ..
     (toSell > 0 and paint(View.GREY, "  + " .. coins(toSell) .. " to sell") or ""))
   ui.toggle:Caption(engine.running and "Stop" or "Start")
-  local part, doing = engine:progress(now)
+  local part = engine:progress(now)
   ui.bar:SetWidth(math.max(1, (WIDTH - 2) * part))
-  if doing ~= "" then ui.pill:SetText(View.status(engine, engine.lastRoundSeconds) .. paint(View.GREY, "   " .. doing)) end
-  -- the state may not run under the purse: it gets the room the purse leaves (the buttons take 230 px on the right)
+  -- the state may not run under the purse: it gets the room the purse leaves (the buttons take 170 px on the right)
   if ui.purse.GetStringWidth then
-    ui.pill:SetWidth(math.max(80, WIDTH - 230 - (ui.purse:GetStringWidth() or 0) - 100))
+    ui.pill:SetWidth(math.max(80, WIDTH - 170 - (ui.purse:GetStringWidth() or 0) - 100))
   end
   ui.flash:SetAlpha(math.max(0, math.min(0.5, ((ui.flashUntil or 0) - now) / 3)))
 
@@ -763,9 +762,9 @@ local function refresh()
   if tab == "deals" and engine.house == "blackwater" then
     banner = "At Blackwater Flippy buys nothing for resale: its prices are your house's. Only vendor buys show here."
   elseif tab == "deals" and #deals == 0 then
-    banner = engine.running and "No deals right now. A sound plays when one appears." or "Press Start to scan."
+    banner = engine.running and (View.roundSummary(engine) .. " A sound plays when a deal appears.") or "Press Start to scan."
   elseif tab == "deals" and poorN == 0 then
-    banner = "Fastest-growing first: profit for what it costs, per hour until the gold is back (the sale, then the game's hour)."
+    banner = View.roundSummary(engine) .. " Fastest-growing first."
   elseif tab == "deals" and poorN > 0 then
     banner = string.format("%d of these need more gold than you may spend on one deal (%s on paper). /fp share sets that part.",
       poorN, coins(poorG))
@@ -843,7 +842,15 @@ local function refresh()
   local more = #list - offset - ROWS
   local left, right = View.footer(engine, ui.sessionFrom, db.count, ui.base)
   ui.footLeft:SetText(left .. "    " .. paint(View.GREY, right))
-  ui.footRight:SetText(paint(View.GREY, (more > 0 and (more .. " more below.   ") or "") ..
+  local wheelActs = false                                    -- on these tabs a wheel bound to Buy or Post acts, Shift+wheel scrolls
+  if GetBindingAction then
+    local a = GetBindingAction("MOUSEWHEELDOWN")
+    wheelActs = (db.ui.tab == "deals" and a == "FLIPPY_BUY") or (db.ui.tab == "sell" and a == "FLIPPY_POST")
+  end
+  local scrolled = offset > 0
+  ui.footRight:SetText(paint(View.GREY, ((more > 0 or scrolled) and string.format("%s%s, %s to scroll.   ",
+      more > 0 and (more .. " more below") or "top hidden", (more > 0 and scrolled) and " (and above)" or "",
+      wheelActs and "Shift+wheel" or "wheel") or "") ..
     (houses.current and houses.current.label or "?") .. " prices, " .. (FlippyData.made or "?"):sub(1, 10) ..
     ((houses.matched or houses.manual or #houses.list < 2) and "" or ", checking your house")))
 end
@@ -878,12 +885,12 @@ end
 
 local function applyFold()
   if db.ui.folded then
-    ui.body:Hide() ui.mini:Show() ui.miniBuy:Show() ui.purse:Hide() ui.settingsButton:Hide() ui.copyButton:Hide()
+    ui.body:Hide() ui.mini:Show() ui.miniBuy:Show() ui.purse:Hide() ui.settingsButton:Hide()
     if ui.panel then ui.panel:Hide() end
     frame:SetHeight(HEAD_H)
     ui.fold:Caption("+", true)
   else
-    ui.body:Show() ui.mini:Hide() ui.miniBuy:Hide() ui.purse:Show() ui.settingsButton:Show() ui.copyButton:Show()
+    ui.body:Show() ui.mini:Hide() ui.miniBuy:Hide() ui.purse:Show() ui.settingsButton:Show()
     frame:SetHeight(HEAD_H + BODY_H)
     ui.fold:Caption("-", true)
   end
@@ -1058,10 +1065,8 @@ local function build()
     end
   end)
   ui.settingsButton:SetPoint("RIGHT", ui.fold, "LEFT", -6, 0) ui.settingsButton:Caption("Settings", true)
-  ui.copyButton = button(frame, 56, "Copy", function() showCopy() end)
-  ui.copyButton:SetPoint("RIGHT", ui.settingsButton, "LEFT", -6, 0) ui.copyButton:Caption("Copy", true)
-  ui.toggle = button(frame, 56, "Start", function() Flippy_Toggle() end)
-  ui.toggle:SetPoint("RIGHT", ui.copyButton, "LEFT", -6, 0)
+  ui.toggle = button(frame, 56, "Start", function() Flippy_Toggle() end)      -- the Copy box is /fp copy, for bug reports
+  ui.toggle:SetPoint("RIGHT", ui.settingsButton, "LEFT", -6, 0)
   ui.purse = label(frame, "GameFontHighlightSmall", "RIGHT") ui.purse:SetPoint("RIGHT", ui.toggle, "LEFT", -12, 0)
   ui.miniBuy = button(frame, 50, "Buy", function() Flippy_BuyTop() end)   -- folded: one button for the best deal
   ui.miniBuy:SetPoint("RIGHT", ui.toggle, "LEFT", -6, 0)
@@ -1152,15 +1157,11 @@ local function build()
     if not shift and tab == "sell" and action == "FLIPPY_POST" then Flippy_PostTop() return end
     scroll(delta)
   end)
-  ui.down = button(body, 44, "Down", function() scroll(-3) end)
-  ui.down:SetPoint("BOTTOMRIGHT", -8, 4) ui.down:Caption("Down", true)
-  ui.up = button(body, 36, "Up", function() scroll(3) end)
-  ui.up:SetPoint("RIGHT", ui.down, "LEFT", -4, 0) ui.up:Caption("Up", true)
 
   local foot = fill(body, "ARTWORK", 0.09, 0.075, 0.05)
   foot:SetPoint("BOTTOMLEFT", 1, 1) foot:SetPoint("BOTTOMRIGHT", -1, 1) foot:SetHeight(26)
   ui.footLeft = label(body) ui.footLeft:SetPoint("BOTTOMLEFT", 10, 8)
-  ui.footRight = label(body, "GameFontHighlightSmall", "RIGHT") ui.footRight:SetPoint("BOTTOMRIGHT", -100, 8)
+  ui.footRight = label(body, "GameFontHighlightSmall", "RIGHT") ui.footRight:SetPoint("BOTTOMRIGHT", -10, 8)
 
   local since = 0
   frame:SetScript("OnUpdate", function(_, elapsed)

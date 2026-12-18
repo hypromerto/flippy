@@ -63,13 +63,16 @@ function View.deals(engine, now, money)
     local ready = engine:ready(d, now)
     rows[i] = {
       id = d.itemID, name = d.name, top = (engine.hold and engine.hold.key == d.key) or (not engine.hold and i == 1 and not poor),
-      note = poor and ("needs " .. coins(d.total)) or nil, sub = d.vendor and "sell it to any vendor" or nil,
+      note = poor and ("needs " .. coins(d.total)) or nil,
+      sub = (d.vendor and "sell it to any vendor") or ((not d.next and not d.de and not d.bid) and "all that is listed") or nil,
       cells = { tostring(d.qty), coins(d.unit), coins(resale), View.signed(d.paper),
                 paint(GREEN, floor(d.paper * 100 / max(d.total, 1)) .. "%"), View.age((d.hours or 0) * 3600),
                 paint(GOLD, string.format("%.1f%%", (d.perHour or 0) * 100)), paint(GREY, View.age(now - d.seen)) },
       button = { label = ready and "Buy" or "Check", grey = poor or not ready, act = function(e, t) return e:buy(d, t) end },
       tip = { "Costs " .. coins(d.total) .. " in all; dearest unit " .. coins(d.maxUnit) .. ".",
-              "Next listing above it: " .. (d.next and coins(d.next) or "none") .. ". Usual worth: " .. coins(d.worth) .. ".",
+              d.next and ("Next listing above it: " .. coins(d.next) .. ". Usual worth: " .. coins(d.worth) .. ".")
+                or ("Nothing is listed above it: you would buy every one listed. It resells at its usual price on your house, " ..
+                    coins(d.worth) .. ", which Flippy's own scans of the last hours back; until someone lists more."),
               "About " .. d.sold .. " sell a day on your house (estimated from Blizzard's hourly listings).",
               string.format("Gold back in about %s: selling %d at half of that item's buyers (assumed), then the game's hour, then posting.",
                 View.age((d.hours or 0) * 3600), d.qty),
@@ -253,6 +256,7 @@ View.looks = {
   enough = { "you hold enough", "you already held or had listed your share of a day's sales of it" },
   small  = { "profit too small", "under its buy price, but it would have left less than your smallest profit" },
   empty  = { "gone by the look", "nothing was left under its buy price by the time of the look" },
+  alone  = { "nothing above yet", "every unit listed was cheap, so there was no listing above to compare, and Flippy's own scans did not yet know its usual price on your house" },
 }
 
 -- every item of the price table: what Flippy pays at most, what the sweeps saw, and whether the deal search
@@ -453,6 +457,7 @@ function View.log(log, data, limit)
     unposted = function(e) return paint(RED, "not posted, " .. name(e.id) .. ": " .. tostring(e.why)) end,
     uncancelled = function(e) return paint(RED, "not cancelled, " .. name(e.id) .. ": " .. tostring(e.why)) end,
     fell = function(e) return paint(GREY, name(e.id) .. ": the whole price fell, not a deal") end,
+    alone = function(e) return paint(GREY, name(e.id) .. ": every one listed is cheap and nothing is above to compare; no deal until Flippy's own scans know its price") end,
     thin = function(e) return paint(GREY, name(e.id) .. ": cheap, but the next listing is too close to resell") end,
     timeout = function(e) return paint(RED, name(e.id) .. ": no answer from the game" .. (e.sent == 0 and " (the search was never sent)" or "") ..
       (((e.have or 0) > 0) and (" (the game holds " .. e.have .. " results for it but sent no signal)") or "")) end,
@@ -520,13 +525,53 @@ function View.status(engine, roundSeconds)
   return View.statusHere(engine, roundSeconds)
 end
 
+-- what the scan is doing, in the words of its three steps: read every listing, check the cheap ones, rest
 function View.statusHere(engine, roundSeconds)
   if not engine.running then return paint(GREY, "stopped") end
   if engine.state == "wait" and engine.browseUntil and (engine.now or 0) < engine.browseUntil then
     return paint(GOLD, string.format("paused for your search (%d s)", math.ceil(engine.browseUntil - engine.now)))
   end
-  if roundSeconds then return paint(GREEN, string.format("scanning, round %d s", roundSeconds)) end
-  return paint(GREEN, "scanning, first round")
+  local _, phase, done, total = engine:progress(engine.now or 0)
+  if phase == "sweep" then
+    return paint(GREEN, "1/2 reading every listing") .. paint(GREY, total and string.format("  page %d of about %d", done, total)
+      or string.format("  page %d", done))
+  elseif phase == "check" then
+    local r = engine.round
+    if r and r.candidates > 0 and r.checked < r.candidates then
+      local found = (r.v.deal or 0) + (r.v.poor or 0)
+      return paint(GREEN, "2/2 checking cheap listings") .. paint(GREY, string.format("  %d of %d", r.checked + 1, r.candidates)) ..
+        (found > 0 and paint(GOLD, string.format("  %d %s", found, found == 1 and "deal" or "deals")) or "")
+    end
+    return paint(GREEN, "2/2 pricing your goods")
+  end
+  return paint(GREEN, "round done") .. (roundSeconds and paint(GREY, string.format("  %d s a round", roundSeconds)) or "")
+end
+
+-- what the last whole round found, for the Deals tab's line: how many cheap listings were checked and why those
+-- that were no deal were not (the three commonest reasons)
+View.reasons = {
+  fell = "the whole price had fallen", thin = "no room under the next listing", empty = "already gone",
+  small = "profit under your smallest", enough = "you hold a day's share", alone = "nothing listed above to compare yet",
+  timeout = "no answer from the game", other = "not worth disenchanting", nogap = "no gap to sweep",
+}
+function View.roundSummary(engine)
+  local r = engine.lastRound
+  if not r then
+    return "First round: Flippy reads every listing on the auction house, then checks the cheap ones closely."
+  end
+  local secs = string.format(" (%d s%s)", r.seconds or 0, r.cut and ", cut short" or "")
+  if r.candidates == 0 then
+    return "Last round" .. secs .. ": nothing was listed under the price Flippy pays at most."
+  end
+  local deals = (r.v.deal or 0) + (r.v.poor or 0)
+  local why = {}
+  for k, label in pairs(View.reasons) do if (r.v[k] or 0) > 0 then why[#why + 1] = { r.v[k], label } end end
+  table.sort(why, function(a, b) if a[1] ~= b[1] then return a[1] > b[1] end return a[2] < b[2] end)
+  local parts = {}
+  for i = 1, math.min(3, #why) do parts[#parts + 1] = why[i][1] .. " " .. why[i][2] end
+  local head = string.format("Last round%s: %d cheap %s checked, %d %s", secs, r.checked, r.checked == 1 and "listing" or "listings",
+    deals, deals == 1 and "deal" or "deals")
+  return head .. (#parts > 0 and (". Not deals: " .. table.concat(parts, ", ") .. ".") or ".")
 end
 
 -- settings shown in the panel: { key, label, text(value), step(value, direction) -> new value }

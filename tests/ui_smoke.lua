@@ -178,7 +178,8 @@ cycle(300)
 check(shown("Herb  [MOUSEWHEELUP]"), "the deal is drawn, tagged with the key that buys it")
 check(shown("Flippy deal  +8s 61c") and shown("press MOUSEWHEELUP to buy"), "a deal over the alert's 5s is announced across the screen")
 check(shown("3s 00c") and shown("5s 00c") and shown("+8s 61c") and shown("57%"), "with price, careful resale price, profit and margin")
-check(shown("scanning") and shown("Stop"), "the header shows it is scanning")
+check(shown("round done") and shown("Stop"), "the header says the round is done and the scan runs")
+check(shown("Last round") and shown("1 cheap listing checked, 1 deal"), "the Deals tab says what the last round found")
 C_AuctionHouse.SendBrowseQuery({ searchString = "linen" })   -- you search in the game's Buy tab
 draw()
 check(shown("paused for your search"), "the sweep steps aside while you search")
@@ -196,7 +197,7 @@ fire("COMMODITY_PRICE_UPDATED", 300, 1500)
 fire("COMMODITY_PURCHASE_SUCCEEDED")
 ah.levels = { level(500, 40) }
 cycle(500)
-check(shown("No deals right now."), "the deals tab is empty again")
+check(shown("nothing was listed under the price Flippy pays at most") and shown("A sound plays when a deal appears."), "the deals tab is empty again, and says why")
 tab("Sell")
 check(shown("5 bought units are not in your bags: Herb x5."), "the sell tab says the goods are in the mail")
 Flippy_PostTop()
@@ -294,7 +295,8 @@ check(FlippyDB.opts.minProfit == 1300, "a setting changed in the panel is kept: 
 for _, f in ipairs(frames) do if f.scripts.OnMouseWheel then f.scripts.OnMouseWheel(f, -1) f.scripts.OnMouseWheel(f, 1) end end
 for _, f in ipairs(frames) do if f.scripts.OnDragStop then f.scripts.OnDragStop(f) end end
 check(FlippyDB.ui.at and FlippyDB.ui.at[1] == "TOPLEFT", "where you drag the window is kept")
-check(click("Copy"), "the Copy button opens the box")
+SlashCmdList["FLIPPY"]("copy")
+check(not click("Copy"), "no Copy button in the header: /fp copy opens the box, for bug reports")
 local box
 for _, f in ipairs(frames) do if f.scripts.OnEscapePressed then box = f end end
 local text = box and rawget(box, "label") or ""
@@ -381,7 +383,9 @@ wheel.scripts.OnMouseWheel(wheel, -1) wheel.scripts.OnMouseWheel(wheel, -1)
 draw()
 check(not shown("Simple Wildflowers +"), "wheel down on the Vendor tab scrolls the list")
 check(#bought == bought0, "and buys nothing")
-check(click("Up") and click("Up"), "the Up button scrolls back")
+check(shown("top hidden") or shown("(and above)"), "the footer says the list is scrolled")
+wheel.scripts.OnMouseWheel(wheel, 1) wheel.scripts.OnMouseWheel(wheel, 1) draw()
+check(not click("Up") and not click("Down"), "no Up or Down buttons: the wheel scrolls")
 check(shown("Simple Wildflowers"), "to the top")
 tab("Profit each")                                          -- the column title sorts by profit, highest first
 check(not shown("Simple Wildflowers +"), "sorted by profit: the fillers' 4s 70c come before the wildflowers' 2s 51c")
