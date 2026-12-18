@@ -1719,7 +1719,7 @@ loader:SetScript("OnEvent", function(self, event, a, b)
       houses.tsmReady = true
       useHouse(houses.current)
       local t = houses.tsm
-      if t then say(string.format("prices: TSM's figures for %d items (your house's for %d), the lowest price of every source counts", t.region, t.realm)) end
+      if t then say(string.format("prices: TSM's for %d items (your house's for %d); Flippy's own table only where TSM has none", t.region, t.realm)) end
     end
     if not db.ui.houseByHand then
       local z = (GetZoneText and GetZoneText() or "") .. "|" .. (GetSubZoneText and GetSubZoneText() or "") ..

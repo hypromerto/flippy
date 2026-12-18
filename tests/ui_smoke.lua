@@ -463,7 +463,7 @@ end }
 for i = #printed, 1, -1 do printed[i] = nil end
 fire("AUCTION_HOUSE_SHOW")
 draw()
-check(table.concat(printed, "\n"):find("TSM's figures for 1 items", 1, true), "opening the auction house folds TSM in, once, and says so")
+check(table.concat(printed, "\n"):find("prices: TSM's for 1 items", 1, true), "opening the auction house folds TSM in, once, and says so")
 check(FlippyData.items[100] and FlippyData.items[100][2] == 500, "the herb's worth is now TSM's lowest view, its recent 5 s")
 check(shown("TSM and EU Normal Alliance prices"), "the footer names both sources")
 for i = #printed, 1, -1 do printed[i] = nil end
