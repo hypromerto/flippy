@@ -1879,12 +1879,16 @@ test("TSM's figures: the lowest price of every source counts, and its real sales
   eq(kit and kit[4], 147, "and TSM's 147 real sales a day, not our 1,382")
   eq(kit and kit[3], 56, "sold 56% of the time") eq(kit and kit[8], 15, "a busy commodity: 15% margin")
   eq(out[250945], nil, "the potion: 6.5% sell, 2.5 a day by TSM's real sales: out of the table")
-  eq(out[100] and out[100][2], 600, "an item TSM knows nothing of keeps our own figures")
+  eq(out[100], nil, "an item TSM knows nothing of is left out: our own figures never reach the scan")
   eq(info.realm, 2, "house values for two items") eq(info.region, 2, "region values for two")
   -- only region figures (no house data downloaded): the region's sale average still lowers worth
   local regionOnly = Real.mergeTSM({ [15564] = items[15564] }, function(src, id)
-    return (src == "DBRegionSaleAvg" and 4711) or (src == "100*DBRegionSoldPerDay" and 14726) or nil end)
+    return (src == "DBRegionSaleAvg" and 4711) or (src == "100*DBRegionSoldPerDay" and 14726) or (src == "1000*DBRegionSaleRate" and 561) or nil end)
   eq(regionOnly[15564][2], 4711, "region only: worth the region's real sale average, under our 61s32c")
+  -- the Vendor tab and the enchanting materials from TSM too
+  local vendor, mats = Real.tsmExtras(function(src, id) return tsm[id] and tsm[id][src] end, { [15564] = {} }, { 15564, 999 })
+  eq(vendor[15564][1], 3495, "a vendor good's worth: TSM's lowest view") eq(vendor[15564][2], 56, "its sale rate %")
+  eq(vendor[15564][3], 147.26, "its sales a day") eq(mats[15564], 3495, "a material's worth") eq(mats[999], nil, "none unknown")
 end)
 
 print("engine tests run: " .. ntests) return failures

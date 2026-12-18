@@ -71,6 +71,17 @@ C_AuctionHouse = {
   CancelAuction = function(id) ah.cancelled = id end,
   GetItemKeyFromItem = function(loc) return { itemID = 100, itemLevel = 33, itemSuffix = 0, battlePetSpeciesID = 0, fromBag = loc.slot } end,
 }
+-- TradeSkillMaster, which Flippy needs for prices: the figures the walk-through's numbers were made for
+local tsmFigures = {
+  [100] = { DBMarket = 600, ["1000*DBRegionSaleRate"] = 600, ["100*DBRegionSoldPerDay"] = 20000 },      -- the herb
+  [101] = { DBMarket = 600, ["1000*DBRegionSaleRate"] = 280, ["100*DBRegionSoldPerDay"] = 600 },        -- the slow herb
+  [3421] = { DBMarket = 475, ["1000*DBRegionSaleRate"] = 450, ["100*DBRegionSoldPerDay"] = 600 },       -- wildflowers
+}
+for i = 4, 30 do tsmFigures[90000 + i] = { DBMarket = 600, ["1000*DBRegionSaleRate"] = 500, ["100*DBRegionSoldPerDay"] = 100 } end
+TSM_API = { GetCustomPriceValue = function(source, item)
+  local f = tsmFigures[tonumber(item:match("^i:(%d+)$"))]
+  return f and f[source]
+end }
 -- item facts in Flippy itself; prices in the region's load-on-demand addon, one table per house
 FlippyData = { made = "2026-11-19T00:22:59Z", margin = 0.2, sell = {}, novendor = {} }
 GetCurrentRegion = function() return 3 end                                    -- Europe
@@ -234,7 +245,7 @@ check(not shown("Herb"), "once cancelled it leaves the Listed tab")
 tab("Log")
 check(shown("  cancelled 5x Herb, deposit 35c lost") and shown("posted 5x Herb at 4s 99c each"), "the log tells it in sentences")
 check(shown("This session:") and shown("bought 1, posted 1, sold 0, missed 1"), "the footer counts the session")
-check(shown("EU Normal Alliance prices, 2026-12-19"), "the footer names the house whose prices are used, and their date")
+check(shown("TSM prices, 2 items"), "the footer says the prices are TSM's, and for how many items")
 
 -- sell again, and the sale is found in the mailbox while the auction house is closed
 bags[2] = { 100, 5 }
@@ -270,7 +281,7 @@ check(shown("1 of 1 auctions sold") or shown("1 of 2 auctions sold"), "and the s
 tab("Watch")
 check(shown("1 of 2 items in the deal search"), "the Watch tab says how many items the deal search looks at")
 check(shown("Herb") and shown("Show: on") and shown("Buys under"), "it lists them under their own titles, with a filter")
-check(shown("4s 75c") and shown("5s 00c") and shown("+5%"), "the herb: buys under 4s 75c (worth 6 s, 20% margin), cheapest 5s at the last sweep, 5% above")
+check(shown("4s 95c") and shown("5s 00c") and shown("+1%"), "the herb: buys under 4s 95c (worth 6 s by TSM, a busy commodity's 15% margin), cheapest 5 s at the last sweep, 1% above")
 check(not shown("Slow Herb"), "a slower seller is not among them")
 check(click("Show: on") and shown("Show: off") and shown("Slow Herb"), "the filter shows the ones switched off")
 check(click("Off") and FlippyDB.pick[101] == true, "the switch on its row puts it in the deal search, and it is kept")
@@ -370,7 +381,7 @@ check(not shown("Water"), "only goods that resell for more")
 GetBindingAction = function(k) return k == "MOUSEWHEELDOWN" and "FLIPPY_BUY" or nil end
 for i = 4, 30 do
   FlippyVendors.items[90000 + i] = { 100, 0, 0, 0, "Filler " .. i, "Someone", 0, 1, 0 }
-  FlippyHouses["eu-normal-alliance"].vendor[90000 + i] = { 600, 50, 1 }       -- what it fetches on your house
+  ns.engine.vendorLive[90000 + i] = { 600, 50, 1 }                            -- what it fetches on your house, by TSM
 end
 merchant[3] = nil
 fire("MERCHANT_CLOSED") fire("AUCTION_HOUSE_SHOW")
@@ -394,7 +405,7 @@ tab("Profit each")                                          -- again: lowest fir
 check(shown("Simple Wildflowers +"), "turned round, the wildflowers lead")
 check(shown("Profit each ^"), "and the title says so")
 tab("A day")
-for i = 4, 30 do FlippyVendors.items[90000 + i] = nil FlippyHouses["eu-normal-alliance"].vendor[90000 + i] = nil end
+for i = 4, 30 do FlippyVendors.items[90000 + i] = nil ns.engine.vendorLive[90000 + i] = nil end
 fire("AUCTION_HOUSE_CLOSED")
 fire("MERCHANT_SHOW")
 check(shown("At Tester: 1 of these goods resell for more"), "and says where")
@@ -454,19 +465,20 @@ SlashCmdList["FLIPPY"]("prices normal-alliance")
 check(FlippyDB.houseFor["Normal-Alliance"] and FlippyDB.houseFor["Normal-Alliance"].manual, "chosen by hand, and remembered")
 SlashCmdList["FLIPPY"]("prices auto")
 check(FlippyDB.houseFor["Normal-Alliance"] == nil, "auto: matched again")
--- TSM installed: its figures are folded in the next time the auction house opens, and the window says so
-TSM_API = { GetCustomPriceValue = function(source, item)
-  if item ~= "i:100" then return nil end
-  return ({ DBMarket = 520, DBRecent = 500, DBHistorical = 540, DBRegionSaleAvg = 510, ["1000*DBRegionSaleRate"] = 600,
-            ["100*DBRegionSoldPerDay"] = 18000 })[source]
-end }
-for i = #printed, 1, -1 do printed[i] = nil end
-fire("AUCTION_HOUSE_SHOW")
-draw()
-check(table.concat(printed, "\n"):find("prices: TSM's for 1 items", 1, true), "opening the auction house folds TSM in, once, and says so")
-check(FlippyData.items[100] and FlippyData.items[100][2] == 500, "the herb's worth is now TSM's lowest view, its recent 5 s")
-check(shown("TSM and EU Normal Alliance prices"), "the footer names both sources")
+-- prices from TSM: the chat said so when the auction house opened, the footer and /fp prices say so
 for i = #printed, 1, -1 do printed[i] = nil end
 SlashCmdList["FLIPPY"]("prices")
-check(table.concat(printed, "\n"):find("TSM: figures for 1 items, your house's for 1.", 1, true), "/fp prices says what TSM gave")
+check(table.concat(printed, "\n"):find("TSM: figures for", 1, true), "/fp prices says what TSM gave")
+-- without TSM, nothing is scanned, and the Deals tab says what to do
+if ns.engine and ns.engine.running then Flippy_Toggle() end
+local saved = TSM_API
+TSM_API = nil
+for i = #printed, 1, -1 do printed[i] = nil end
+fire("AUCTION_HOUSE_SHOW") draw()                       -- back at the auction house
+click("Start")
+check(not ns.engine.running, "without TSM, Start does not start")
+check(table.concat(printed, "\n"):find("needs TradeSkillMaster's prices", 1, true), "and says why")
+tab("Deals") draw()
+check(shown("install TSM and its desktop app"), "the Deals tab says what to do")
+TSM_API = saved
 return failures

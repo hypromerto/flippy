@@ -189,43 +189,66 @@ function Engine.matchHouse(seen, candidates, minItems)
   return best, scores, counts
 end
 
--- the price table with TradeSkillMaster's figures, when the player has it: worth is the LOWEST of TSM's views (your
--- house's market, historical and recent values, the region's real sale average), as the November tables took it; our
--- own table's worth counts only when TSM has no figures for your house. Sale rate and sales a day come from TSM's
--- real recorded sales when it has them. Then the item is
--- sorted as the tables of November sorted it: a busy commodity at a 15% margin, a liquid item at 20%, a dear slow one
--- at 30%, a slower seller switched off, anything else left out. Pure, for tests: `ask(source, itemID)` -> number or nil.
--- -> the new table, and { realm = items with house values, region = items with region values }
+-- what TradeSkillMaster says an item is worth: the LOWEST of your house's market, historical and recent values and the
+-- region's real sale average, as the November tables took it. -> copper or nil; and whether house values were there
+function Engine.tsmWorth(ask, id)
+  local worth, house = nil, false
+  for _, src in ipairs({ "DBMarket", "DBHistorical", "DBRecent", "DBRegionSaleAvg" }) do
+    local v = ask(src, id)
+    if v and v > 0 then
+      if src ~= "DBRegionSaleAvg" then house = true end
+      if not worth or v < worth then worth = v end
+    end
+  end
+  return worth, house
+end
+
+-- the price table from TradeSkillMaster's figures (required since 2026-12-18): Flippy's own table gives only the list of
+-- items to look at, their names and whether they stack. Worth is TSM's (Engine.tsmWorth), sale rate and sales a day are
+-- TSM's real recorded sales; an item TSM has no sales or price for is left out. Then the item is sorted as the November
+-- tables sorted it: a busy commodity at a 15% margin, a liquid item at 20%, a dear slow one at 30%, a slower seller
+-- switched off, anything else left out. Pure, for tests: `ask(source, itemID)` -> number or nil.
+-- -> the new table, and { realm = items with house values, region = items with any TSM figures }
 function Engine.mergeTSM(items, ask)
   local out, info = {}, { realm = 0, region = 0 }
   for id, d in pairs(items) do
-    local mv, hist, recent = ask("DBMarket", id), ask("DBHistorical", id), ask("DBRecent", id)
-    local saleAvg, rate1000, sold100 = ask("DBRegionSaleAvg", id), ask("1000*DBRegionSaleRate", id), ask("100*DBRegionSoldPerDay", id)
-    if mv or hist or recent then info.realm = info.realm + 1 end
-    if saleAvg or sold100 then info.region = info.region + 1 end
-    -- with your house's figures from TSM, worth is TSM's alone, as in November (our own table could sit lower and hide
-    -- real deals); without them, the region's sale average lowers our table's worth
-    local house = (mv or 0) > 0 or (hist or 0) > 0 or (recent or 0) > 0
-    local worth = house and 0 or (d[2] or 0)
-    for _, v in ipairs({ mv or 0, hist or 0, recent or 0, saleAvg or 0 }) do
-      if v > 0 and (worth <= 0 or v < worth) then worth = v end
-    end
-    local rate = rate1000 and rate1000 / 1000 or (d[3] or 0) / 100
-    local sold = sold100 and sold100 / 100 or (d[4] or 0)
-    local margin, liquid
-    if d[6] == 1 and worth >= 200 and rate >= 0.55 and sold >= 80 then liquid, margin = true, 15
-    elseif rate >= 0.35 and sold >= 10 then liquid, margin = true, 20
-    elseif worth >= 10000 and rate >= 0.30 and sold >= 4 then liquid, margin = true, 20
-    elseif worth >= 50000 and rate >= 0.30 and sold >= 2 then liquid, margin = true, 20
-    elseif worth >= 200000 and rate >= 0.15 and sold >= 0.8 and worth * sold >= 500000 then liquid, margin = true, 30 end
-    local slower = not liquid and rate >= 0.25 and sold >= 5
-    if (liquid or slower) and worth >= 50 then
-      margin = margin or 20
-      out[id] = { floor(worth * 0.95 / (1 + margin / 100)), floor(worth), floor(rate * 100 + 0.5), max(1, floor(sold + 0.5)),
-                  d[5], d[6], liquid and 0 or 1, margin }
+    local worth, house = Engine.tsmWorth(ask, id)
+    local rate1000, sold100 = ask("1000*DBRegionSaleRate", id), ask("100*DBRegionSoldPerDay", id)
+    if house then info.realm = info.realm + 1 end
+    if worth or sold100 then info.region = info.region + 1 end
+    if worth and sold100 then
+      local rate, sold = (rate1000 or 0) / 1000, sold100 / 100
+      local margin, liquid
+      if d[6] == 1 and worth >= 200 and rate >= 0.55 and sold >= 80 then liquid, margin = true, 15
+      elseif rate >= 0.35 and sold >= 10 then liquid, margin = true, 20
+      elseif worth >= 10000 and rate >= 0.30 and sold >= 4 then liquid, margin = true, 20
+      elseif worth >= 50000 and rate >= 0.30 and sold >= 2 then liquid, margin = true, 20
+      elseif worth >= 200000 and rate >= 0.15 and sold >= 0.8 and worth * sold >= 500000 then liquid, margin = true, 30 end
+      local slower = not liquid and rate >= 0.25 and sold >= 5
+      if (liquid or slower) and worth >= 50 then
+        margin = margin or 20
+        out[id] = { floor(worth * 0.95 / (1 + margin / 100)), floor(worth), floor(rate * 100 + 0.5), max(1, floor(sold + 0.5)),
+                    d[5], d[6], liquid and 0 or 1, margin }
+      end
     end
   end
   return out, info
+end
+
+-- the Vendor tab's values and the enchanting materials' worth, from TSM too: -> { [id] = { worth, sale rate %, sold a day } },
+-- { [id] = worth }
+function Engine.tsmExtras(ask, vendorIDs, matIDs)
+  local vendor, mats = {}, {}
+  for id in pairs(vendorIDs or {}) do
+    local w = Engine.tsmWorth(ask, id)
+    local s = ask("100*DBRegionSoldPerDay", id)
+    if w and s then vendor[id] = { w, floor((ask("1000*DBRegionSaleRate", id) or 0) / 10 + 0.5), s / 100 } end
+  end
+  for _, id in ipairs(matIDs or {}) do
+    local w = Engine.tsmWorth(ask, id)
+    if w then mats[id] = w end
+  end
+  return vendor, mats
 end
 
 -- the Enchanting skill a disenchant of gear of this item level needs: 1 up to level 20, then 25 more for every

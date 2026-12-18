@@ -169,6 +169,13 @@ C_AuctionHouse = {
   GetItemKeyFromItem = function(loc) return nil end,
 }
 
+-- TradeSkillMaster, which Flippy needs for prices: here it answers with the bundled table's own figures
+TSM_API = { GetCustomPriceValue = function(source, item)
+  local d = FlippyData and FlippyData.items and FlippyData.items[tonumber(item:match("^i:(%d+)$"))]
+  if not d then return nil end
+  return ({ DBMarket = d[2], ["1000*DBRegionSaleRate"] = d[3] * 10, ["100*DBRegionSoldPerDay"] = d[4] * 100 })[source]
+end }
+
 -- ---------------------------------------------------------------- the addon
 assert(load(DATA_SRC, "=Data.lua"))()
 assert(load(VENDOR_SRC, "=VendorData.lua"))()

@@ -300,16 +300,32 @@ end
 
 -- the prices the rest of the window reads (FlippyData.items and friends) follow the chosen house; with TSM's figures
 -- folded in once they are there (Engine.mergeTSM), and the scan given the same table
+local DE_MATS = { 10940, 10938, 10939, 10978, 11083, 10998, 11082, 11084, 11137, 11134, 11135, 11138, 11139,
+                  11176, 11174, 11175, 11177, 11178, 16204, 16202, 16203, 14343, 14344, 20725 }
 local function useHouse(h)
   houses.current = h
   if houses.tsmReady and not h.merged then
     local ask = tsmAsk()
-    if ask then h.merged, h.tsm = Engine.mergeTSM(h.items, ask) end
+    if ask then
+      h.merged, h.tsm = Engine.mergeTSM(h.items, ask)
+      h.tsmVendor, h.tsmMats = Engine.tsmExtras(ask, FlippyVendors and FlippyVendors.items, DE_MATS)
+    end
   end
-  local items = h.merged or h.items
-  FlippyData.items, FlippyData.mats, FlippyData.house, FlippyData.made = items, h.mats, h.label, h.made or FlippyData.made
+  local items, mats, vendor = h.merged or h.items, h.tsmMats or h.mats, h.tsmVendor or h.vendor
+  FlippyData.items, FlippyData.mats, FlippyData.house, FlippyData.made = items, mats, h.label, h.made or FlippyData.made
   houses.tsm = h.tsm
-  if engine then engine:setData(items, h.mats, h.margin, h.vendor) end
+  if engine then engine:setData(items, mats, h.margin, vendor) end
+end
+
+-- TradeSkillMaster is required for prices (since 2026-12-18): without it, or while it has none, nothing is scanned
+local function pricesProblem()
+  if not tsmAsk() then
+    return "Flippy needs TradeSkillMaster's prices: install TSM and its desktop app (both free), then /reload."
+  end
+  if houses.tsmReady and (not houses.tsm or houses.tsm.region == 0) then
+    return "TSM has no prices yet: open the TSM desktop app, add your realm, let it sync, then /reload."
+  end
+  return nil
 end
 
 -- after a whole sweep of your house: does another candidate's table fit it clearly better? -> true when switched
@@ -780,6 +796,8 @@ local function refresh()
   for _, d in ipairs(deals) do if d.poor then poorN, poorG = poorN + 1, poorG + d.paper end end
   if tab == "deals" and engine.house == "blackwater" then
     banner = "At Blackwater Flippy buys nothing for resale: its prices are your house's. Only vendor buys show here."
+  elseif tab == "deals" and pricesProblem() then
+    banner = pricesProblem()
   elseif tab == "deals" and #deals == 0 then
     banner = engine.running and (View.roundSummary(engine) .. " A sound plays when a deal appears.") or "Press Start to scan."
   elseif tab == "deals" and poorN == 0 then
@@ -870,9 +888,8 @@ local function refresh()
   ui.footRight:SetText(paint(View.GREY, ((more > 0 or scrolled) and string.format("%s%s, %s to scroll.   ",
       more > 0 and (more .. " more below") or "top hidden", (more > 0 and scrolled) and " (and above)" or "",
       wheelActs and "Shift+wheel" or "wheel") or "") ..
-    ((houses.tsm and houses.tsm.region > 0) and "TSM and " or "") .. (houses.current and houses.current.label or "?") ..
-    " prices, " .. (FlippyData.made or "?"):sub(1, 10) ..
-    ((houses.matched or houses.manual or #houses.list < 2) and "" or ", checking your house")))
+    ((houses.tsm and houses.tsm.region > 0) and ("TSM prices, " .. houses.tsm.region .. " items") or "no prices yet") ..
+    ""))
 end
 
 local function safeRefresh()
@@ -1338,6 +1355,8 @@ end
 
 function Flippy_Toggle()
   if not engine or not frame then return end
+  local problem = not engine.running and pricesProblem()
+  if problem then say(problem) safeRefresh() return end
   if engine.running then
     engine:stop()
   elseif frame:IsShown() then
@@ -1719,7 +1738,7 @@ loader:SetScript("OnEvent", function(self, event, a, b)
       houses.tsmReady = true
       useHouse(houses.current)
       local t = houses.tsm
-      if t then say(string.format("prices: TSM's for %d items (your house's for %d); Flippy's own table only where TSM has none", t.region, t.realm)) end
+      if t then say(string.format("prices: TSM's for %d items (your house's for %d)", t.region, t.realm)) end
     end
     if not db.ui.houseByHand then
       local z = (GetZoneText and GetZoneText() or "") .. "|" .. (GetSubZoneText and GetSubZoneText() or "") ..
