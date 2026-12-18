@@ -1871,7 +1871,11 @@ test("TSM's figures: the lowest price of every source counts, and its real sales
                              ["1000*DBRegionSaleRate"] = 65, ["100*DBRegionSoldPerDay"] = 247 } }
   local out, info = Real.mergeTSM(items, function(src, id) return tsm[id] and tsm[id][src] end)
   local kit = out[15564]
-  eq(kit and kit[2], 3495, "the kit: worth the lowest of every source, TSM's recent 34s95c, not our 61s32c")
+  eq(kit and kit[2], 3495, "the kit: worth the lowest of TSM's views, its recent 34s95c, not our 61s32c")
+  -- our table lower than TSM's: with house figures from TSM, ours does not count, so no real deal is hidden
+  local low = Real.mergeTSM({ [15564] = { 2000, 2500, 88, 1382, "Rugged Armor Kit", 1, 0, 15 } },
+    function(src, id) return tsm[id] and tsm[id][src] end)
+  eq(low[15564][2], 3495, "our 25 s does not pull TSM's 34s95c down")
   eq(kit and kit[4], 147, "and TSM's 147 real sales a day, not our 1,382")
   eq(kit and kit[3], 56, "sold 56% of the time") eq(kit and kit[8], 15, "a busy commodity: 15% margin")
   eq(out[250945], nil, "the potion: 6.5% sell, 2.5 a day by TSM's real sales: out of the table")

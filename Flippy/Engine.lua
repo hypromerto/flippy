@@ -189,9 +189,10 @@ function Engine.matchHouse(seen, candidates, minItems)
   return best, scores, counts
 end
 
--- the price table with TradeSkillMaster's figures, when the player has it: worth is the LOWEST of every view known
--- (your house's market, historical and recent values from TSM, the region's real sale average, and our own table's
--- worth), and sale rate and sales a day come from TSM's real recorded sales when it has them. Then the item is
+-- the price table with TradeSkillMaster's figures, when the player has it: worth is the LOWEST of TSM's views (your
+-- house's market, historical and recent values, the region's real sale average), as the November tables took it; our
+-- own table's worth counts only when TSM has no figures for your house. Sale rate and sales a day come from TSM's
+-- real recorded sales when it has them. Then the item is
 -- sorted as the tables of November sorted it: a busy commodity at a 15% margin, a liquid item at 20%, a dear slow one
 -- at 30%, a slower seller switched off, anything else left out. Pure, for tests: `ask(source, itemID)` -> number or nil.
 -- -> the new table, and { realm = items with house values, region = items with region values }
@@ -202,7 +203,10 @@ function Engine.mergeTSM(items, ask)
     local saleAvg, rate1000, sold100 = ask("DBRegionSaleAvg", id), ask("1000*DBRegionSaleRate", id), ask("100*DBRegionSoldPerDay", id)
     if mv or hist or recent then info.realm = info.realm + 1 end
     if saleAvg or sold100 then info.region = info.region + 1 end
-    local worth = d[2] or 0
+    -- with your house's figures from TSM, worth is TSM's alone, as in November (our own table could sit lower and hide
+    -- real deals); without them, the region's sale average lowers our table's worth
+    local house = (mv or 0) > 0 or (hist or 0) > 0 or (recent or 0) > 0
+    local worth = house and 0 or (d[2] or 0)
     for _, v in ipairs({ mv or 0, hist or 0, recent or 0, saleAvg or 0 }) do
       if v > 0 and (worth <= 0 or v < worth) then worth = v end
     end
